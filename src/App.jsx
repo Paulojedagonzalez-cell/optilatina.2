@@ -427,6 +427,7 @@ const METHOD_INFO = {
   efectivo:      {label:"Efectivo",      icon:"💵", cur:"USD"},
   zelle:         {label:"Zelle",         icon:"💸", cur:"USD"},
   usdt:          {label:"USDT",          icon:"₮",  cur:"USDT"},
+  puntoventa:    {label:"Punto de venta",icon:"💳", cur:"Bs"},  // POS / tarjeta en Bs
   pagoMovil:     {label:"Pago Móvil",    icon:"📱", cur:"Bs"},
   transferencia: {label:"Transferencia", icon:"🏦", cur:"Bs"},
   cashea:        {label:"Cashea",        icon:"🛒", cur:"USD"}, // compra a crédito (BNPL)
@@ -560,6 +561,7 @@ const PAY_METHODS = [
   {id:"efectivo",      label:"Efectivo",       icon:"💵"},
   {id:"usdt",          label:"USDT",           icon:"🔐"},
   {id:"zelle",         label:"Zelle",          icon:"💳"},
+  {id:"puntoventa",    label:"Punto de venta", icon:"💳"},
   {id:"transferencia", label:"Transferencia",  icon:"🏦"},
   {id:"pagoMovil",     label:"Pago Móvil",    icon:"📱"},
 ];
@@ -1216,6 +1218,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
     {id:"cash",          label:"Efectivo",      icon:"💵", currency:"USD", detail:null},
     {id:"zelle",         label:"Zelle",         icon:"💸", currency:"USD", detail:payments?.zelle?.name ? `${payments.zelle.name} — ${payments.zelle.email||payments.zelle.phone}` : null},
     {id:"usdt",          label:"USDT",          icon:"₮",  currency:"USDT", detail:payments?.usdt?.address ? `${payments.usdt.network} · ${payments.usdt.address}` : null},
+    {id:"puntoventa",    label:"Punto de venta",icon:"💳", currency:"Bs",  detail:"Tarjeta / POS en Bolívares"},
     {id:"bank",          label:"Pago Móvil",    icon:"📱", currency:"Bs",  detail:payments?.bank?.name ? `${payments.bank.bank} · ${payments.bank.phone} · ${payments.bank.name}` : null},
     {id:"transferencia", label:"Transferencia", icon:"🏦", currency:"Bs",  detail:payments?.bank?.account ? `${payments.bank.bank} · ${payments.bank.account} · ${payments.bank.name}` : null},
     {id:"cashea",        label:"Cashea",        icon:"🛒", currency:"USD", detail:"Compra a crédito (BNPL)"},
@@ -3160,6 +3163,9 @@ function DashTab({todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos=0,w
   const last7=sortedDates.slice(0,7).reverse();
   const pendientes = orders.filter(o=>o.status!=="entregado" && orderBalance(o)>0);
   const porPagar    = pendientes.reduce((s,o)=>s+orderBalance(o),0);
+  // Ventas de HOY por método de pago (ventas directas + abonos de apartados)
+  const hoyFlow = moneyIn(sales, orders, today(), today());
+  const hoyMetodos = Object.entries(hoyFlow.byMethod).sort((a,b)=>b[1].usd-a[1].usd);
 
   // Gastos fijos del mes: total esperado, pagado y lo que falta (igual que en Finanzas)
   const _mes = today().slice(0,7);
@@ -3221,6 +3227,33 @@ function DashTab({todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos=0,w
           nextOrderNum={(orders||[]).reduce((m,o)=>Math.max(m,o.orderNumber||0),0)+1}
           inventory={inventory} saveInv={saveInv} sales={sales} saveSal={saveSal}/>
       )}
+
+      {/* Ventas de hoy por método de pago (efectivo, zelle, cashea, punto de venta/Bs…) */}
+      <div className="card">
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",flexWrap:"wrap",gap:8,marginBottom:12}}>
+          <div style={{fontSize:12,fontWeight:700,color:"#6b8c95",textTransform:"uppercase",letterSpacing:".08em"}}>💳 Ventas de hoy por método</div>
+          <div style={{fontSize:11,color:"#6b8c95",fontFamily:"'JetBrains Mono',monospace"}}>Total <span style={{color:"#2dcfe8"}}>{fmtUSD(hoyFlow.totUSD)}</span>{hoyFlow.totBs>0 && <> · <span style={{color:"#fbbf24"}}>Bs {hoyFlow.totBs.toLocaleString("es-VE",{maximumFractionDigits:0})}</span></>}</div>
+        </div>
+        {hoyMetodos.length===0
+          ? <div style={{fontSize:13,color:"#6b8c95",textAlign:"center",padding:"10px 0"}}>Aún no hay ventas hoy</div>
+          : <div className="rg3">
+              {hoyMetodos.map(([m,v])=>{
+                const info = METHOD_INFO[m] || {label:m, icon:"💳", cur:"USD"};
+                return (
+                  <div key={m} style={{background:"#071418",border:"1px solid #12303a",borderRadius:10,padding:"11px 12px"}}>
+                    <div style={{fontSize:11,color:"#8aa0b8",marginBottom:4}}>{info.icon} {info.label}</div>
+                    {info.cur==="Bs"
+                      ? <><div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,color:"#fbbf24"}}>Bs {(v.bs||v.usd*rate).toLocaleString("es-VE",{maximumFractionDigits:0})}</div>
+                          <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:11,color:"#6b8c95"}}>≈ {fmtUSD(v.usd)}</div></>
+                      : <><div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,color:"#2dcfe8"}}>{fmtUSD(v.usd)}</div>
+                          <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:11,color:"#fbbf24"}}>{fmtBs(v.usd,rate)}</div></>
+                    }
+                  </div>
+                );
+              })}
+            </div>
+        }
+      </div>
 
       {/* Falta por pagar: gente con apartados/creditos que aun no completan su pago */}
       <div className="card" style={{background:"#2a1e08",borderColor:"#4a3510",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
