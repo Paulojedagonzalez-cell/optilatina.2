@@ -541,7 +541,7 @@ const canSeeFinance   = p => isSocio(p) || isAccountant(p);
 // Edita la configuración financiera (gastos fijos, comisiones). Dueño y contadora SÍ; René NO.
 const canEditFinance  = p => isOwner(p) || isAccountant(p);
 // Edita inventario: precios y subir mercancía. Dueño y René. La contadora NO.
-const canEditInventory= p => isOwner(p) || p?.id === "rene";
+const canEditInventory= p => isOwner(p) || p?.id === "rene" || isAccountant(p);
 // Edita el % de comisión de los trabajadores: René y la contadora (y el dueño).
 const canEditCommission= p => isSocio(p) || isAccountant(p);
 // Etiqueta del cargo según el rol.
@@ -1724,13 +1724,14 @@ function CameraModal({ onClose, onDetect }) {
 
 // ── Admin View ────────────────────────────────────────────────────────────────
 function AdminView({ profile, inventory, sales, rate, deposits, expenses, investments, purchases = [], orders, recovery = [], payments, profilesData, dynProfiles, fixedExpenses = DEFAULT_FIXED, distributors = DEFAULT_DISTRIBUTORS, storeFilter, setStoreFilter, saveInv, saveSal, clearSales, saveRate, saveDeposits, savePayments, savePD, saveExpenses, saveInvestments, savePurchases, saveOrders, saveDynProfiles, saveFixedExpenses, saveDistributors, setViewAs, switchTo, refreshData, onLogout }) {
-  // La contadora solo ve "números": Finanzas, Estadísticas, Esta semana,
-  // Análisis, Cierre y su perfil. No registra ventas, caja, inventario, etc.
+  // La contadora: maneja inventario/precios, sube facturas, confirma recibos y
+  // ve toda la asesoría financiera. No ve el reparto 55/45 (eso es isSocio) ni
+  // Gestión (solo dueño). Se le ocultan Caja e Historial (operativo puro).
   const navAllowed = id => isAccountant(profile)
-    ? ["finanzas","stats","week","analisis","cierre","miperfil"].includes(id)
+    ? ["dash","stats","week","finanzas","inv","compras","apart","analisis","cierre","miperfil"].includes(id)
     : true;
-  const [tab,       setTab]      = useState(isAccountant(profile) ? "finanzas" : "dash");
-  useEffect(() => { if (!navAllowed(tab)) setTab(isAccountant(profile) ? "finanzas" : "dash"); }, [tab]);
+  const [tab,       setTab]      = useState("dash");
+  useEffect(() => { if (!navAllowed(tab)) setTab("dash"); }, [tab]);
   const [invModal,  setInvModal] = useState(null);
   const [detailDate,setDD]       = useState(null);
   const [editRate,  setEditRate] = useState(false);
