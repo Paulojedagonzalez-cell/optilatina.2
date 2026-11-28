@@ -1316,6 +1316,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
           cost: draftMontura.cost || 0, productId: draftMontura.id, cat: draftMontura.cat,
           payments: dAbono > 0 ? [{ id: uid(), date: today(), amount: dAbono, method: saleDraft.method, amountBs: isBs ? dAbono * rate : null, rate }] : [],
           status: "pendiente", storeId: profile.id, createdAt: new Date().toISOString(), createdDate: today(), viaTicket: true,
+          confirmed: false,   // la contadora debe confirmarlo (recibo subido por el empleado)
         };
         await saveOrders([...(orders || []), order]);
         await saveInv(newInv);
@@ -1328,6 +1329,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
           cost: draftMontura.cost, price: dTotal, qty: 1, total: dTotal, profit: dTotal - draftMontura.cost,
           totalBs: isBs ? dTotal * rate : null, serials: assignedSerials,
           frameType: null, crystalType: saleDraft.cristal || null, lab: null, labCost: 0, rx: null,
+          confirmed: false,   // la contadora debe confirmar el recibo
         };
         await saveSal([...sales, sale]);
         await saveInv(newInv);
@@ -1348,7 +1350,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
     if (!amt || amt <= 0 || gastoBusy || !saveExpenses) return;
     setGastoBusy(true);
     const d = gasto.date || today();
-    const rec = { id: uid(), type:"tienda", cat:"tienda", title: (gasto.title||"").trim() || "Gasto de tienda", amount: amt, month: d.slice(0,7), date: d, note: gasto.note||"" };
+    const rec = { id: uid(), type:"tienda", cat:"tienda", title: (gasto.title||"").trim() || "Gasto de tienda", amount: amt, month: d.slice(0,7), date: d, note: gasto.note||"", confirmed: false };
     try {
       await saveExpenses([...expenses, rec]);
       setGastoOk(true);
@@ -1728,10 +1730,15 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
   // ve toda la asesoría financiera. No ve el reparto 55/45 (eso es isSocio) ni
   // Gestión (solo dueño). Se le ocultan Caja e Historial (operativo puro).
   const navAllowed = id => isAccountant(profile)
-    ? ["dash","stats","week","finanzas","inv","compras","apart","analisis","cierre","miperfil"].includes(id)
+    ? ["dash","stats","week","finanzas","inv","compras","apart","analisis","cierre","miperfil","confirmar"].includes(id)
     : true;
   const [tab,       setTab]      = useState("dash");
   useEffect(() => { if (!navAllowed(tab)) setTab("dash"); }, [tab]);
+  // Recibos del personal pendientes de confirmar (para el badge del menú).
+  const verConfirmar = isOwner(profile) || isAccountant(profile);
+  const pendConfirm = verConfirmar
+    ? sales.filter(s=>s.confirmed===false).length + orders.filter(o=>o.confirmed===false).length + expenses.filter(e=>e.confirmed===false).length
+    : 0;
   const [invModal,  setInvModal] = useState(null);
   const [detailDate,setDD]       = useState(null);
   const [editRate,  setEditRate] = useState(false);
@@ -1815,6 +1822,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
 
   const NAV_ITEMS = [
     {id:"dash",    I:IHome,   l:"Inicio"},
+    ...(verConfirmar ? [{id:"confirmar",I:ITag,l:"Confirmar"}] : []),
     {id:"apart",   I:ITag,    l:"Apartados"},
     {id:"stats",   I:IStats,  l:"Stats"},
     {id:"caja",    I:ICash,   l:"Caja"},
@@ -1897,6 +1905,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
           )}
           {[
             {id:"dash",    I:IHome,   l:"Inicio"},
+            ...(verConfirmar ? [{id:"confirmar",I:ITag,l:"Por confirmar"}] : []),
             {id:"apart",   I:ITag,    l:"Apartados"},
             {id:"stats",   I:IStats,  l:"Estadísticas"},
             {id:"week",    I:IWeek,   l:"Esta semana"},
@@ -1910,7 +1919,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
             {id:"cierre",  I:IChart,  l:"Cierre de caja"},
             ...(profile.id==="owner" ? [{id:"ajustes",I:IUsers,l:"Gestión"}] : []),
           ].filter(({id})=>navAllowed(id)).map(({id,I,l})=>(
-            <button key={id} className={`nav-btn ${tab===id?"active":""}`} onClick={()=>setTab(id)}><I/>{l}</button>
+            <button key={id} className={`nav-btn ${tab===id?"active":""}`} onClick={()=>setTab(id)}><I/>{l}{id==="confirmar"&&pendConfirm>0&&<span style={{marginLeft:"auto",background:"#b8860b",color:"#fff",borderRadius:20,padding:"0 8px",fontSize:11,fontWeight:700}}>{pendConfirm}</span>}</button>
           ))}
         </nav>
         <div style={{padding:"14px 6px 0",borderTop:"1px solid #0f1825",flexShrink:0}}>
@@ -1963,6 +1972,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
         {tab==="dash"     && <DashTab    {...{todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos,weekAbonos,todayApartProf,weekApartProf,totalInvested,totalRetail,inventory,byDate,sortedDates,lowStock,setDD,rate,storeFilter,storeProfiles,isMobile,deltas,orders,fixedExpenses,expenses,saveOrders,saveInv,sales,saveSal,profile}} />}
         {tab==="stats"    && <StatsTab   {...{sales:filteredSales,orders,expenses,rate,isMobile,profile,fixedExpenses}} />}
         {tab==="week"     && <WeekTab    {...{byDate,sortedDates,weekRev,weekProf,ws,setDD,rate,dynProfiles,isMobile}} />}
+        {tab==="confirmar"&& <ConfirmarTab {...{sales,orders,expenses,saveSal,saveOrders,saveExpenses,rate,dynProfiles,isMobile}} />}
         {tab==="finanzas" && <FinanzasTab {...{sales:filteredSales,allSales:sales,orders,expenses,investments,inventory,rate,saveExpenses,saveInvestments,profile,isMobile,fixedExpenses,saveFixedExpenses,dynProfiles,saveDynProfiles}} />}
         {tab==="apart"    && <ApartadosTab {...{orders,saveOrders,rate,profile,isMobile,inventory,saveInv,sales,saveSal}} />}
         {tab==="caja"     && <CajaTab    {...{sales:filteredSales,deposits,saveDeposits,rate,payments,isMobile,orders}} />}
@@ -2004,6 +2014,73 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
 
       {invModal!==null  && <InvModal  item={(invModal==="new"||invModal==="scan")?null:invModal} initialMode={invModal==="scan"?"fast":"normal"} inventory={inventory} saveInv={saveInv} purchases={purchases} savePurchases={savePurchases} storeId={profile?.id} onClose={()=>setInvModal(null)} rate={rate} />}
       {detailDate       && <DayModal  date={detailDate} sales={byDate[detailDate]||[]} onClose={()=>setDD(null)} rate={rate} />}
+    </div>
+  );
+}
+
+// ── Por confirmar: recibos que suben los empleados y la contadora revisa ───────
+// Fila editable: la contadora corrige monto/método si hay error y confirma.
+function ConfirmRow({ item, kind, workerName, rate, onConfirm, onReject }) {
+  const [amt, setAmt] = useState(String(item.total ?? item.amount ?? ""));
+  const [method, setMethod] = useState(item.paymentMethod || "");
+  const [note, setNote] = useState(item.title || item.note || item.customer || "");
+  const [busy, setBusy] = useState(false);
+  const label = kind==="sale" ? "🧾 Venta" : kind==="order" ? "📋 Apartado" : "🛒 Gasto";
+  const color = kind==="gasto" ? "#f87171" : "#2dcfe8";
+  const go = async () => { setBusy(true); try { await onConfirm({ amount:amt, method, note }); } finally { setBusy(false); } };
+  return (
+    <div style={{background:"#071418",border:"1px solid #12303a",borderRadius:12,padding:"12px 13px",display:"flex",flexWrap:"wrap",gap:10,alignItems:"center",justifyContent:"space-between"}}>
+      <div style={{minWidth:0,flex:"1 1 180px"}}>
+        <div style={{display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
+          <span style={{fontSize:9,fontWeight:700,color,background:color+"18",border:`1px solid ${color}40`,borderRadius:20,padding:"1px 8px"}}>{label}</span>
+          <span style={{fontSize:13,color:"#e2e8f4",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item.productName||item.product||item.title||"—"}</span>
+        </div>
+        <div style={{fontSize:11,color:"#6b8c95",marginTop:3}}>{item.date||item.createdDate||item.month||"—"} · subió {workerName}{(kind!=="gasto"&&(item.customer||note))?` · ${item.customer||note}`:""}</div>
+        <div style={{display:"flex",gap:8,marginTop:8,flexWrap:"wrap",alignItems:"center"}}>
+          <label style={{fontSize:10,color:"#6b8c95"}}>$ <input type="number" min="0" step="0.01" value={amt} onChange={e=>setAmt(e.target.value)} style={{width:84,background:"#050f12",border:"1px solid #1a5060",borderRadius:7,padding:"5px 8px",color:"#fff",fontFamily:"'JetBrains Mono',monospace",fontSize:13}}/></label>
+          {kind!=="gasto" && (
+            <select value={normMethod(method)} onChange={e=>setMethod(e.target.value)} style={{background:"#050f12",border:"1px solid #12303a",borderRadius:7,padding:"5px 8px",color:"#e2e8f4",fontSize:12,fontFamily:"'Outfit',sans-serif"}}>
+              {Object.entries(METHOD_INFO).map(([id,m])=><option key={id} value={id}>{m.icon} {m.label}</option>)}
+            </select>
+          )}
+          {kind==="gasto" && <input value={note} onChange={e=>setNote(e.target.value)} placeholder="Concepto" style={{flex:"1 1 120px",minWidth:0,background:"#050f12",border:"1px solid #12303a",borderRadius:7,padding:"5px 8px",color:"#e2e8f4",fontSize:12}}/>}
+          <span style={{fontSize:10,color:"#6b8c95",fontFamily:"'JetBrains Mono',monospace"}}>{fmtBs(Number(amt)||0,rate)}</span>
+        </div>
+      </div>
+      <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
+        <button onClick={go} disabled={busy} style={{background:"#0f2820",border:"1px solid #1a5a30",borderRadius:8,padding:"8px 14px",color:"#34d399",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"'Outfit',sans-serif"}}>{busy?"…":"✓ Confirmar"}</button>
+        {onReject && <button onClick={onReject} title="Rechazar y borrar" style={{background:"#1a0808",border:"1px solid #4a1010",borderRadius:8,padding:"8px 11px",color:"#f87171",fontSize:12,cursor:"pointer",fontFamily:"'Outfit',sans-serif"}}>🗑</button>}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmarTab({ sales=[], orders=[], expenses=[], saveSal, saveOrders, saveExpenses, rate, dynProfiles=[], isMobile }) {
+  const workerName = id => { const p = dynProfiles.find(x=>x.id===id); return p ? (p.storeName || p.name || "Empleado") : "Empleado"; };
+  const pendSales  = sales.filter(s=>s.confirmed===false);
+  const pendOrders = orders.filter(o=>o.confirmed===false);
+  const pendExp    = expenses.filter(e=>e.confirmed===false);
+  const totalPend  = pendSales.length + pendOrders.length + pendExp.length;
+
+  const confirmSale = async (s, v) => { const t=Number(v.amount)||s.total; await saveSal(sales.map(x=>x.id===s.id?{...x,total:t,price:t,profit:t-(x.cost||0),totalBs:methodCur(v.method)==="Bs"?t*rate:null,paymentMethod:v.method||x.paymentMethod,confirmed:true}:x)); };
+  const confirmOrder = async (o, v) => { const t=Number(v.amount)||o.total; await saveOrders(orders.map(x=>x.id===o.id?{...x,total:t,confirmed:true}:x)); };
+  const confirmExp = async (e, v) => { const a=Number(v.amount)||e.amount; await saveExpenses(expenses.map(x=>x.id===e.id?{...x,amount:a,title:(v.note||x.title),month:(x.date||"").slice(0,7)||x.month,confirmed:true}:x)); };
+  const rejectExp  = async e => { if(!confirm(`¿Rechazar y borrar el gasto "${e.title||e.note||""}"? Avisa al empleado.`)) return; await saveExpenses(expenses.filter(x=>x.id!==e.id)); };
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:16}}>
+      <div>
+        <h1 style={{fontSize:26,fontWeight:800,color:"#fff",letterSpacing:"-.02em"}}>Por confirmar {totalPend>0 && <span style={{fontSize:14,color:"#fff",background:"#b8860b",borderRadius:20,padding:"2px 12px",marginLeft:6,verticalAlign:"middle"}}>{totalPend}</span>}</h1>
+        <div style={{color:"#6b8c95",fontSize:13,marginTop:4}}>Recibos que subió el personal. Revisa cada uno, corrige el monto o método si hay error, y confirma.</div>
+      </div>
+      {totalPend===0
+        ? <div className="card" style={{textAlign:"center",padding:"40px 20px"}}><div style={{fontSize:44,marginBottom:10}}>✅</div><div style={{fontSize:16,fontWeight:700,color:"#34d399"}}>Todo confirmado</div><div style={{fontSize:13,color:"#6b8c95",marginTop:4}}>No hay recibos pendientes de revisar.</div></div>
+        : <>
+            {pendSales.length>0 && <div className="card"><div style={{fontSize:12,fontWeight:700,color:"#2dcfe8",textTransform:"uppercase",letterSpacing:".07em",marginBottom:12}}>🧾 Ventas ({pendSales.length})</div><div style={{display:"flex",flexDirection:"column",gap:9}}>{pendSales.map(s=><ConfirmRow key={s.id} item={s} kind="sale" workerName={workerName(s.registeredBy||s.storeId)} rate={rate} onConfirm={v=>confirmSale(s,v)}/>)}</div></div>}
+            {pendOrders.length>0 && <div className="card"><div style={{fontSize:12,fontWeight:700,color:"#e8c96a",textTransform:"uppercase",letterSpacing:".07em",marginBottom:12}}>📋 Apartados ({pendOrders.length})</div><div style={{display:"flex",flexDirection:"column",gap:9}}>{pendOrders.map(o=><ConfirmRow key={o.id} item={o} kind="order" workerName={workerName(o.storeId)} rate={rate} onConfirm={v=>confirmOrder(o,v)}/>)}</div></div>}
+            {pendExp.length>0 && <div className="card"><div style={{fontSize:12,fontWeight:700,color:"#f87171",textTransform:"uppercase",letterSpacing:".07em",marginBottom:12}}>🛒 Gastos ({pendExp.length})</div><div style={{display:"flex",flexDirection:"column",gap:9}}>{pendExp.map(e=><ConfirmRow key={e.id} item={e} kind="gasto" workerName={workerName(e.storeId)} rate={rate} onConfirm={v=>confirmExp(e,v)} onReject={()=>rejectExp(e)}/>)}</div></div>}
+          </>
+      }
     </div>
   );
 }
