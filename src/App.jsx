@@ -5652,8 +5652,7 @@ function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, is
 
       {/* Resumen general */}
       <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,1fr)":"repeat(4,1fr)",gap:11}}>
-        {/* El total invertido en $ no se le muestra al gerente (José). */}
-        {!isManager(profile) && <Card l="Invertido en stock" v={fmtUSD(invertido)} sub={`${unidades} unidad(es)`} c="#60a5fa"/>}
+        <Card l="Invertido en stock" v={fmtUSD(invertido)} sub={`${unidades} unidad(es)`} c="#60a5fa"/>
         <Card l="Si vendes todo" v={fmtUSD(valorVenta)} sub="valor de venta" c="#34d399"/>
         <Card l="Ganancia potencial" v={fmtUSD(potencial)} sub="venta − invertido" c={potencial>=0?"#a78bfa":"#f87171"}/>
         <Card l="Margen promedio" v={margenProm!==null?`${margenProm.toFixed(1)}%`:"—"} sub={margenProm!==null?`de cada $100 quedan ${fmtUSD(margenProm)}`:"falta poner precios"} c="#fbbf24"/>
