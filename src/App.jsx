@@ -1962,9 +1962,12 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
               </div>
             )}
           </div>
-          <div style={{fontSize:10,color:"#6b7e9b",marginBottom:3}}>INVERTIDO (USD)</div>
-          <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:13,fontWeight:600,color:"#60a5fa"}}>{fmtUSD(totalInvested)}</div>
-          <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:11,color:"#fbbf24",marginTop:1}}>{fmtBs(totalInvested,rate)}</div>
+          {/* Capital invertido total: solo lo ve el dueño. */}
+          {isOwner(profile) && <>
+            <div style={{fontSize:10,color:"#6b7e9b",marginBottom:3}}>INVERTIDO (USD)</div>
+            <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:13,fontWeight:600,color:"#60a5fa"}}>{fmtUSD(totalInvested)}</div>
+            <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:11,color:"#fbbf24",marginTop:1}}>{fmtBs(totalInvested,rate)}</div>
+          </>}
           {/* Actualizar + Logout — siempre visibles */}
           <RefreshBtn refreshData={refreshData} style={{marginTop:12,width:"100%",padding:"9px 10px",borderColor:"#1a3040",color:"#7aa9b8"}}/>
           <button
@@ -1994,7 +1997,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
         {tab==="caja"     && <CajaTab    {...{sales:filteredSales,deposits,saveDeposits,rate,payments,isMobile,orders}} />}
         {tab==="cierre"   && <CierreTab {...{sales,expenses,orders,rate,dynProfiles,profile}} />}
         {tab==="inv"      && <InvTab     {...{inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,isMobile,distributors,saveDistributors,canEdit:canEditInventory(profile)}} />}
-        {tab==="analisis" && <AnalisisTab {...{inventory,sales:filteredSales,orders,purchases,rate,isMobile,expenses,fixedExpenses}} />}
+        {tab==="analisis" && <AnalisisTab {...{inventory,sales:filteredSales,orders,purchases,rate,isMobile,expenses,fixedExpenses,profile}} />}
         {tab==="compras"  && <ComprasTab {...{purchases,savePurchases,rate,isMobile}} />}
         {tab==="history"  && <HistTab    {...{byDate,sortedDates,setDD,storeFilter,sales,clearSales,isOwner:profile.id==="owner",orders,rate}} />}
         {tab==="miperfil" && <ProfileSettingsTab profile={profile} dynProfiles={dynProfiles} saveDynProfiles={saveDynProfiles}/>}
@@ -5589,7 +5592,7 @@ Marca "Recordar mi sesión" para no volver a escribirla.`) : "";
 }
 
 // ── Análisis: centro de resumen del negocio con gráficas ─────────────────────
-function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, isMobile, expenses=[], fixedExpenses=[] }) {
+function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, isMobile, expenses=[], fixedExpenses=[], profile }) {
   const margenDe = p => (Number(p.price)>0 ? ((Number(p.price)-Number(p.cost))/Number(p.price))*100 : null);
 
   // ── Inventario: inversión, valor y ganancia potencial ──
@@ -5705,7 +5708,8 @@ function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, is
               <div key={cat} style={{marginBottom:10}}>
                 <div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:3}}>
                   <span style={{color:"#b0c0d8"}}>{cat}</span>
-                  <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#60a5fa"}}>{fmtUSD(monto)} · {pct.toFixed(0)}%</span>
+                  {/* Al gerente (José) se le oculta el monto en $: solo ve el porcentaje. */}
+                  <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#60a5fa"}}>{isManager(profile) ? `${pct.toFixed(0)}%` : <>{fmtUSD(monto)} · {pct.toFixed(0)}%</>}</span>
                 </div>
                 <div style={{height:8,background:"#050f12",borderRadius:4,overflow:"hidden"}}>
                   <div style={{width:`${pct}%`,height:"100%",background:"linear-gradient(90deg,#1e3a60,#60a5fa)",borderRadius:4}}/>
