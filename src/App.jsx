@@ -2,8 +2,11 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
 // ── Utilidades globales ───────────────────────────────────────────────────────
 const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
-const today = () => new Date().toISOString().slice(0,10);
-const weekStart = () => { const d=new Date(); d.setDate(d.getDate()-d.getDay()); return d.toISOString().slice(0,10); };
+// Fecha YYYY-MM-DD en hora LOCAL (no UTC): en Venezuela (UTC-4), con UTC las
+// ventas de la noche se fechaban el día siguiente y "ventas de hoy" salía vacío.
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const today = () => ymd(new Date());
+const weekStart = () => { const d=new Date(); d.setDate(d.getDate()-d.getDay()); return ymd(d); };
 // Normaliza texto para comparar usuarios: minúsculas y SIN acentos, así
 // "René", "rene" y "RENE" se consideran el mismo usuario al iniciar sesión.
 const normText = s => (s||"").trim().toLowerCase().replace(/[áàäâã]/g,"a").replace(/[éèëê]/g,"e").replace(/[íìïî]/g,"i").replace(/[óòöôõ]/g,"o").replace(/[úùüû]/g,"u").replace(/ñ/g,"n");
@@ -853,9 +856,12 @@ export default function App() {
   }, [inventory]);
 
   const saveSal = useCallback(async d => {
-    const newItems = d.filter(s => !sales.find(x => x.id === s.id));
+    // Persistir TODO (no solo las nuevas): así se guardan también las ediciones
+    // —p. ej. cuando la contadora confirma/corrige una venta— y las eliminaciones.
+    const removed = sales.filter(s => !d.find(x => x.id === s.id));
     setSales(d);
-    if (newItems.length) await dbSaveSales(newItems);
+    await dbSaveSales(d);
+    await Promise.all(removed.map(s => DB.delete("sales", s.id)));
   }, [sales]);
 
   const saveOrders = useCallback(async d => {
@@ -1102,7 +1108,7 @@ function SetPasswordScreen({ profile, dynProfiles, saveDynProfiles, onLogout }) 
           </button>
         </form>
 
-        <button onClick={onLogout} style={{background:"transparent",border:"none",color:"#2a5a60",cursor:"pointer",fontFamily:"'Outfit',sans-serif",fontSize:12,textDecoration:"underline",textAlign:"center"}}>
+        <button onClick={onLogout} style={{background:"transparent",border:"none",color:"#5a8a92",cursor:"pointer",fontFamily:"'Outfit',sans-serif",fontSize:12,textDecoration:"underline",textAlign:"center"}}>
           Cancelar y volver al inicio
         </button>
       </div>
@@ -1173,7 +1179,7 @@ function LoginScreen({ onSelect, dynProfiles }) {
           <div style={{width:90,height:90,margin:"0 auto 14px",borderRadius:"50%",overflow:"hidden",boxShadow:"0 0 46px #c9a22745"}}><Logo s={90}/></div>
           <div style={{fontSize:30,fontWeight:800,color:"#e8c96a",letterSpacing:".01em"}}>OptiLatina</div>
           <div style={{fontSize:12,color:"#3a5a68",marginTop:4,textTransform:"uppercase",letterSpacing:".22em"}}>Plataforma de gestión</div>
-          <div style={{fontSize:11,color:"#2a5a60",marginTop:8,lineHeight:1.5}}>Versión 1.0</div>
+          <div style={{fontSize:11,color:"#5a8a92",marginTop:8,lineHeight:1.5}}>Versión 1.0</div>
         </div>
 
         {/* Formulario real (no solo botones sueltos): asi Safari/Chrome
@@ -1196,7 +1202,7 @@ function LoginScreen({ onSelect, dynProfiles }) {
               style={{background:"#071418",border:"1px solid #0d2a30",borderRadius:12,padding:"0 15px",color:"#3a7a88",cursor:"pointer",display:"flex",alignItems:"center"}}>{showPw?<IEyeOff/>:<IEye/>}</button>
           </div>
           <div style={{textAlign:"right",marginTop:6}}>
-            <button type="button" onClick={()=>setForgot(true)} style={{background:"transparent",border:"none",color:"#2a5a60",cursor:"pointer",fontFamily:"'Outfit',sans-serif",fontSize:12,textDecoration:"underline"}}>¿Olvidaste tu contraseña?</button>
+            <button type="button" onClick={()=>setForgot(true)} style={{background:"transparent",border:"none",color:"#5a8a92",cursor:"pointer",fontFamily:"'Outfit',sans-serif",fontSize:12,textDecoration:"underline"}}>¿Olvidaste tu contraseña?</button>
           </div>
         </div>
 
@@ -1208,7 +1214,7 @@ function LoginScreen({ onSelect, dynProfiles }) {
         </button>
         </form>
 
-        <label style={{display:"flex",alignItems:"center",justifyContent:"center",gap:8,fontSize:13,color:"#2a5a60",cursor:"pointer",userSelect:"none"}}>
+        <label style={{display:"flex",alignItems:"center",justifyContent:"center",gap:8,fontSize:13,color:"#5a8a92",cursor:"pointer",userSelect:"none"}}>
           <input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)} style={{accentColor:"#0e7a8c",width:16,height:16}}/>
           Recordar mi sesión en este dispositivo
         </label>
@@ -1535,7 +1541,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
         <div style={{position:"fixed",inset:0,background:"rgba(4,13,16,.97)",zIndex:300,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:10,textAlign:"center",padding:"20px"}}>
           <div style={{fontSize:72}}>{success.cashea ? "🛒" : success.apartado ? "🧾" : "✅"}</div>
           <div style={{fontSize:26,fontWeight:800,color:success.cashea?"#2dcfe8":success.apartado?"#e8c96a":"#34d399"}}>{success.cashea ? "¡Venta Cashea registrada!" : success.apartado ? "¡Apartado guardado!" : "¡Factura registrada!"}</div>
-          <div style={{fontSize:18,color:"#1a5060"}}>Total <span style={{color:"#fff",fontFamily:"'JetBrains Mono',monospace"}}>{fmtUSD(success.total)}</span></div>
+          <div style={{fontSize:18,color:"#4a8090"}}>Total <span style={{color:"#fff",fontFamily:"'JetBrains Mono',monospace"}}>{fmtUSD(success.total)}</span></div>
           <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:14,color:"#fbbf24"}}>{fmtBs(success.total,rate)}</div>
           {(success.apartado||success.cashea) && success.saldo>0 && <div style={{fontSize:14,color:"#fbbf24",marginTop:4}}>{success.cashea?"Financiado a cuotas":"Saldo pendiente"}: <strong>{fmtUSD(success.saldo)}</strong>{success.cliente?` · ${success.cliente}`:""}</div>}
         </div>
@@ -1590,7 +1596,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
                 <button className="btn-p" style={{flex:1,justifyContent:"center",padding:"15px",fontSize:15,background:"linear-gradient(135deg,#0a5a6a,#0e7a8c)"}} onClick={()=>saleGalRef.current?.click()}>🖼️ Galería</button>
               </div>
             )}
-            <button onClick={openManualDraft} style={{marginTop:18,background:"transparent",border:"none",color:"#2a5a60",cursor:"pointer",fontFamily:"'Outfit',sans-serif",fontSize:12,textDecoration:"underline"}}>
+            <button onClick={openManualDraft} style={{marginTop:18,background:"transparent",border:"none",color:"#5a8a92",cursor:"pointer",fontFamily:"'Outfit',sans-serif",fontSize:12,textDecoration:"underline"}}>
               ✍️ Escribir la factura a mano
             </button>
           </div>
@@ -1855,7 +1861,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
   // Recibos del personal pendientes de confirmar (para el badge del menú).
   const verConfirmar = isOwner(profile) || isGestion(profile);
   const pendConfirm = verConfirmar
-    ? sales.filter(s=>s.confirmed===false).length + orders.filter(o=>o.confirmed===false).length + expenses.filter(e=>e.confirmed===false).length
+    ? sales.filter(s=>s.confirmed===false).length + orders.filter(o=>o.confirmed===false).length + expenses.filter(e=>e.confirmed===false).length + cashea.filter(c=>c.confirmed===false).length
     : 0;
   const [invModal,  setInvModal] = useState(null);
   const [detailDate,setDD]       = useState(null);
@@ -1987,7 +1993,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
                     style={{width:70,background:"#071418",border:"1px solid #0a2028",borderRadius:6,padding:"4px 6px",color:"#fbbf24",fontFamily:"'JetBrains Mono',monospace",fontSize:12,outline:"none"}}
                     onKeyDown={e=>e.key==="Enter"&&handleRateSave()} autoFocus/>
                   <button onClick={handleRateSave} style={{background:"#0a2840",border:"none",borderRadius:6,padding:"4px 8px",color:"#2dcfe8",fontSize:12,cursor:"pointer"}}>✓</button>
-                  <button onClick={()=>{setEditRate(false);setRateInput(String(rate));}} style={{background:"transparent",border:"none",color:"#3a5070",fontSize:12,cursor:"pointer"}}>✕</button>
+                  <button onClick={()=>{setEditRate(false);setRateInput(String(rate));}} style={{background:"transparent",border:"none",color:"#6a84a8",fontSize:12,cursor:"pointer"}}>✕</button>
                 </div>
               : <button onClick={()=>{setEditRate(true);setRateInput(String(rate));}} style={{background:"#071c22",border:"1px solid #0a2028",borderRadius:8,padding:"5px 10px",cursor:"pointer"}}>
                   <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:11,color:"#fbbf24"}}>Bs {rate.toLocaleString("es-VE",{maximumFractionDigits:1})}</div>
@@ -2053,7 +2059,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
                   autoFocus
                 />
                 <button onClick={handleRateSave} style={{background:"#1a3a60",border:"none",borderRadius:6,padding:"5px 8px",color:"#60a5fa",cursor:"pointer",fontSize:14}}>✓</button>
-                <button onClick={()=>{setEditRate(false);setRateInput(String(rate));}} style={{background:"transparent",border:"1px solid #1e2e45",borderRadius:6,padding:"5px 8px",color:"#3a5070",cursor:"pointer",fontSize:12}}>✕</button>
+                <button onClick={()=>{setEditRate(false);setRateInput(String(rate));}} style={{background:"transparent",border:"1px solid #1e2e45",borderRadius:6,padding:"5px 8px",color:"#6a84a8",cursor:"pointer",fontSize:12}}>✕</button>
               </div>
             ) : (
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer"}} onClick={()=>{setEditRate(true);setRateInput(String(rate));}}>
@@ -2094,7 +2100,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
         {tab==="dash"     && <DashTab    {...{todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos,weekAbonos,todayApartProf,weekApartProf,totalInvested,totalRetail,inventory,byDate,sortedDates,lowStock,setDD,rate,storeFilter,storeProfiles,isMobile,deltas,orders,cashea,fixedExpenses,expenses,saveOrders,saveInv,sales,saveSal,profile}} />}
         {tab==="stats"    && <StatsTab   {...{sales:filteredSales,orders,expenses,rate,isMobile,profile,fixedExpenses}} />}
         {tab==="week"     && <WeekTab    {...{byDate,sortedDates,weekRev,weekProf,ws,setDD,rate,dynProfiles,isMobile}} />}
-        {tab==="confirmar"&& <ConfirmarTab {...{sales,orders,expenses,saveSal,saveOrders,saveExpenses,rate,dynProfiles,isMobile}} />}
+        {tab==="confirmar"&& <ConfirmarTab {...{sales,orders,expenses,cashea,saveSal,saveOrders,saveExpenses,saveCashea,rate,dynProfiles,isMobile}} />}
         {tab==="finanzas" && <FinanzasTab {...{sales:filteredSales,allSales:sales,orders,expenses,investments,inventory,rate,saveExpenses,saveInvestments,profile,isMobile,fixedExpenses,saveFixedExpenses,dynProfiles,saveDynProfiles}} />}
         {tab==="apart"    && <ApartadosTab {...{orders,saveOrders,rate,profile,isMobile,inventory,saveInv,sales,saveSal}} />}
         {tab==="cashea"   && <CasheaTab {...{cashea,saveCashea,casheaConfig,saveCasheaConfig,casheaBalances,saveCasheaBalances,inventory,saveInv,sales,rate,isMobile,profile}} />}
@@ -2652,14 +2658,16 @@ function CasheaTab({ cashea=[], saveCashea, casheaConfig=DEFAULT_CASHEA_CONFIG, 
   );
 }
 
-function ConfirmarTab({ sales=[], orders=[], expenses=[], saveSal, saveOrders, saveExpenses, rate, dynProfiles=[], isMobile }) {
+function ConfirmarTab({ sales=[], orders=[], expenses=[], cashea=[], saveSal, saveOrders, saveExpenses, saveCashea, rate, dynProfiles=[], isMobile }) {
   const workerName = id => { const p = dynProfiles.find(x=>x.id===id); return p ? (p.storeName || p.name || "Empleado") : "Empleado"; };
   const pendSales  = sales.filter(s=>s.confirmed===false);
   const pendOrders = orders.filter(o=>o.confirmed===false);
   const pendExp    = expenses.filter(e=>e.confirmed===false);
-  const totalPend  = pendSales.length + pendOrders.length + pendExp.length;
+  const pendCashea = cashea.filter(c=>c.confirmed===false);
+  const totalPend  = pendSales.length + pendOrders.length + pendExp.length + pendCashea.length;
 
   const confirmSale = async (s, v) => { const t=Number(v.amount)||s.total; await saveSal(sales.map(x=>x.id===s.id?{...x,total:t,price:t,profit:t-(x.cost||0),totalBs:methodCur(v.method)==="Bs"?t*rate:null,paymentMethod:v.method||x.paymentMethod,confirmed:true}:x)); };
+  const confirmCashea = async c => { if(saveCashea) await saveCashea(cashea.map(x=>x.id===c.id?{...x,confirmed:true}:x)); };
   const confirmOrder = async (o, v) => { const t=Number(v.amount)||o.total; await saveOrders(orders.map(x=>x.id===o.id?{...x,total:t,confirmed:true}:x)); };
   const confirmExp = async (e, v) => { const a=Number(v.amount)||e.amount; await saveExpenses(expenses.map(x=>x.id===e.id?{...x,amount:a,title:(v.note||x.title),month:(x.date||"").slice(0,7)||x.month,confirmed:true}:x)); };
   const rejectExp  = async e => { if(!confirm(`¿Rechazar y borrar el gasto "${e.title||e.note||""}"? Avisa al empleado.`)) return; await saveExpenses(expenses.filter(x=>x.id!==e.id)); };
@@ -2676,6 +2684,15 @@ function ConfirmarTab({ sales=[], orders=[], expenses=[], saveSal, saveOrders, s
             {pendSales.length>0 && <div className="card"><div style={{fontSize:12,fontWeight:700,color:"#2dcfe8",textTransform:"uppercase",letterSpacing:".07em",marginBottom:12}}>🧾 Ventas ({pendSales.length})</div><div style={{display:"flex",flexDirection:"column",gap:9}}>{pendSales.map(s=><ConfirmRow key={s.id} item={s} kind="sale" workerName={workerName(s.registeredBy||s.storeId)} rate={rate} onConfirm={v=>confirmSale(s,v)}/>)}</div></div>}
             {pendOrders.length>0 && <div className="card"><div style={{fontSize:12,fontWeight:700,color:"#e8c96a",textTransform:"uppercase",letterSpacing:".07em",marginBottom:12}}>📋 Apartados ({pendOrders.length})</div><div style={{display:"flex",flexDirection:"column",gap:9}}>{pendOrders.map(o=><ConfirmRow key={o.id} item={o} kind="order" workerName={workerName(o.storeId)} rate={rate} onConfirm={v=>confirmOrder(o,v)}/>)}</div></div>}
             {pendExp.length>0 && <div className="card"><div style={{fontSize:12,fontWeight:700,color:"#f87171",textTransform:"uppercase",letterSpacing:".07em",marginBottom:12}}>🛒 Gastos ({pendExp.length})</div><div style={{display:"flex",flexDirection:"column",gap:9}}>{pendExp.map(e=><ConfirmRow key={e.id} item={e} kind="gasto" workerName={workerName(e.storeId)} rate={rate} onConfirm={v=>confirmExp(e,v)} onReject={()=>rejectExp(e)}/>)}</div></div>}
+            {pendCashea.length>0 && <div className="card"><div style={{fontSize:12,fontWeight:700,color:"#2dcfe8",textTransform:"uppercase",letterSpacing:".07em",marginBottom:12}}>🛒 Ventas Cashea ({pendCashea.length})</div><div style={{display:"flex",flexDirection:"column",gap:9}}>{pendCashea.map(c=>(
+              <div key={c.id} style={{background:"#071418",border:"1px solid #12303a",borderRadius:10,padding:"11px 13px",display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+                <div>
+                  <div style={{fontSize:14,fontWeight:700,color:"#fff"}}>{c.cliente} <span style={{fontSize:11,color:"#7aa9b8"}}>· orden {c.orden}</span></div>
+                  <div style={{fontSize:12,color:"#8aa0b8"}}>Total {fmtUSD(c.totalUsd)} · inicial {fmtUSD(c.inicialUsd)} ({methodLbl(c.inicialMetodo)}) · {c.numCuotas} cuota(s) · {workerName(c.storeId||c.registeredBy)}</div>
+                </div>
+                <button className="btn-p" style={{fontSize:12,padding:"8px 14px"}} onClick={()=>confirmCashea(c)}><ICheck/>Confirmar</button>
+              </div>
+            ))}</div></div>}
           </>
       }
     </div>
@@ -3096,11 +3113,11 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
                   <input value={f.title} onChange={e=>updateFix(f.id,{title:e.target.value})} placeholder="Título"
                     style={{flex:"2 1 140px",minWidth:0,background:"#050f12",border:"1px solid #12303a",borderRadius:6,padding:"7px 9px",color:"#e2e8f4",fontSize:13,fontFamily:"'Outfit',sans-serif"}}/>
                   <div style={{display:"flex",alignItems:"center",gap:4,flex:"1 1 100px"}}>
-                    <span style={{color:"#1a5060",fontSize:12}}>$</span>
+                    <span style={{color:"#4a8090",fontSize:12}}>$</span>
                     <input type="number" min="0" step="0.01" value={f.amount||""} onChange={e=>updateFix(f.id,{amount:+e.target.value||0})} placeholder="Monto"
                       style={{width:"100%",background:"#050f12",border:"1px solid #12303a",borderRadius:6,padding:"7px 9px",color:"#fbbf24",fontSize:13,fontFamily:"'JetBrains Mono',monospace"}}/>
                   </div>
-                  <div style={{display:"flex",alignItems:"center",gap:5,flex:"1 1 130px",fontSize:12,color:"#1a5060"}}>
+                  <div style={{display:"flex",alignItems:"center",gap:5,flex:"1 1 130px",fontSize:12,color:"#4a8090"}}>
                     <span>del</span>
                     <input type="number" min="1" max="31" value={f.dueFrom??""} onChange={e=>updateFix(f.id,{dueFrom:e.target.value===""?null:+e.target.value})}
                       style={{width:44,background:"#050f12",border:"1px solid #12303a",borderRadius:6,padding:"7px 6px",color:"#e2e8f4",fontSize:13,fontFamily:"'JetBrains Mono',monospace",textAlign:"center"}}/>
@@ -3223,7 +3240,7 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
           ))}
 
           {fixList.length===0 && tiendaRecs.length===0 && (
-            <div style={{color:"#0d2a30",textAlign:"center",padding:"18px 0",fontSize:13}}>Sin gastos aún. Agrega tus gastos fijos con "⚙️ Editar fijos".</div>
+            <div style={{color:"#5a7a86",textAlign:"center",padding:"18px 0",fontSize:13}}>Sin gastos aún. Agrega tus gastos fijos con "⚙️ Editar fijos".</div>
           )}
         </div>
 
@@ -3558,7 +3575,7 @@ function StatsTab({ sales, orders=[], expenses=[], rate, profile, isMobile, fixe
         )}
 
         {data.length===0
-          ? <div style={{color:"#0d2a30",textAlign:"center",padding:"60px 0",fontSize:13}}>Sin datos para este período</div>
+          ? <div style={{color:"#5a7a86",textAlign:"center",padding:"60px 0",fontSize:13}}>Sin datos para este período</div>
           : <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{width:"100%",height:chartH,display:"block",overflow:"visible"}}
               onMouseLeave={()=>setHover(null)}>
               <defs>
@@ -3734,7 +3751,7 @@ function StatsTab({ sales, orders=[], expenses=[], rate, profile, isMobile, fixe
           </tr></thead>
           <tbody>
             {data.length===0
-              ? <tr><td colSpan={6} style={{textAlign:"center",color:"#0d2a30",padding:"24px 0"}}>Sin datos</td></tr>
+              ? <tr><td colSpan={6} style={{textAlign:"center",color:"#5a7a86",padding:"24px 0"}}>Sin datos</td></tr>
               : [...data].reverse().map(d=>(
                   <tr key={d.key}>
                     <td style={{color:"#a0c0c8",fontWeight:500,fontFamily:"'JetBrains Mono',monospace",fontSize:11}}>{d.lbl}</td>
@@ -4299,7 +4316,7 @@ function InvTab({inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,di
                             : <span style={{fontFamily:"'JetBrains Mono',monospace",fontWeight:700,fontSize:15,color:u<3?"#fbbf24":"#34d399"}}>{u}<span style={{fontSize:10,color:"#6b8c95",fontWeight:400}}> u</span></span>}
                       </td>
                       <td><span className={`badge bb`}>{p.cat}</span></td>
-                      <td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12,color:"#3a5070"}}>{fmtUSD(p.cost)}</td>
+                      <td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12,color:"#6a84a8"}}>{fmtUSD(p.cost)}</td>
                       <td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12,color:"#60a5fa"}}>{fmtUSD(p.price)}</td>
                       <td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12,color:"#fbbf24"}}>{fmtBs(p.price,rate)}</td>
                       <td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",fontSize:12,color:mg>=40?"#34d399":mg>=20?"#fbbf24":"#f87171"}}>{mg}%</td>
@@ -4705,7 +4722,7 @@ function CajaTab({ sales, deposits, saveDeposits, rate, payments, orders = [], c
         <div className="card">
           <div style={{fontSize:11,fontWeight:600,color:"#6b8c95",textTransform:"uppercase",letterSpacing:".08em",marginBottom:14}}>Ventas por método de pago</div>
           {byMethod.length===0
-            ? <div style={{color:"#0d2a30",textAlign:"center",padding:"20px 0",fontSize:13}}>Sin ventas</div>
+            ? <div style={{color:"#5a7a86",textAlign:"center",padding:"20px 0",fontSize:13}}>Sin ventas</div>
             : byMethod.map(m=>(
                 <div key={m.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 0",borderBottom:"1px solid #071015"}}>
                   <div style={{display:"flex",alignItems:"center",gap:10}}>
@@ -4749,7 +4766,7 @@ function CajaTab({ sales, deposits, saveDeposits, rate, payments, orders = [], c
             </div>
           )}
           {!payments?.usdt?.address && !payments?.zelle?.name && !payments?.bank?.name && (
-            <div style={{color:"#0d2a30",fontSize:13,textAlign:"center",padding:"20px 0"}}>Configura los métodos en Ajustes</div>
+            <div style={{color:"#5a7a86",fontSize:13,textAlign:"center",padding:"20px 0"}}>Configura los métodos en Ajustes</div>
           )}
         </div>
       </div>
@@ -4760,7 +4777,7 @@ function CajaTab({ sales, deposits, saveDeposits, rate, payments, orders = [], c
           Historial de depósitos
         </div>
         {deposits.length===0
-          ? <div style={{textAlign:"center",color:"#0d2a30",padding:"30px 0",fontSize:13}}>Sin depósitos registrados</div>
+          ? <div style={{textAlign:"center",color:"#5a7a86",padding:"30px 0",fontSize:13}}>Sin depósitos registrados</div>
           : <table>
               <thead><tr><th>Fecha</th><th style={{textAlign:"right"}}>Monto USD</th><th style={{textAlign:"right"}}>Monto Bs</th><th>Nota</th><th></th></tr></thead>
               <tbody>
@@ -5437,7 +5454,7 @@ function ApartadosTab({ orders, saveOrders, rate, profile, isMobile, inventory=[
                     <span style={{fontSize:15,fontWeight:700,color:"#e2e8f4"}}>{o.customer}</span>
                     {stChip(o)}
                   </div>
-                  <div style={{fontSize:12,color:"#3a5070",marginTop:4}}>{o.product||"—"}{o.phone?` · 📞 ${o.phone}`:""} · creado {o.createdDate||o.createdAt?.slice(0,10)}</div>
+                  <div style={{fontSize:12,color:"#6a84a8",marginTop:4}}>{o.product||"—"}{o.phone?` · 📞 ${o.phone}`:""} · creado {o.createdDate||o.createdAt?.slice(0,10)}</div>
                 </div>
                 <div style={{textAlign:"right"}}>
                   <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:13}}>
@@ -5515,7 +5532,7 @@ function ApartadosTab({ orders, saveOrders, rate, profile, isMobile, inventory=[
         <div className="ov" onClick={e=>{if(e.target===e.currentTarget)setPayFor(null);}}>
           <div className="modal" style={{maxWidth:400}}>
             <div style={{fontSize:17,fontWeight:700,color:"#fff"}}>💰 Abonar — orden #{payFor.orderNumber}</div>
-            <div style={{fontSize:12,color:"#3a5070",marginBottom:14}}>{payFor.customer} · faltan <strong style={{color:"#fbbf24"}}>{fmtUSD(orderBalance(payFor))}</strong> ({fmtBs(orderBalance(payFor),rate)})</div>
+            <div style={{fontSize:12,color:"#6a84a8",marginBottom:14}}>{payFor.customer} · faltan <strong style={{color:"#fbbf24"}}>{fmtUSD(orderBalance(payFor))}</strong> ({fmtBs(orderBalance(payFor),rate)})</div>
             <div style={{display:"flex",flexDirection:"column",gap:12}}>
               <div className="rg2" style={{gap:10}}>
                 <div className="field"><label>Monto (USD)</label><input autoFocus type="number" min="0" step="0.01" placeholder="0.00" value={ab.amount} onChange={e=>setAb(p=>({...p,amount:e.target.value}))}/></div>
@@ -5946,11 +5963,11 @@ Marca "Recordar mi sesión" para no volver a escribirla.`) : "";
               <input value={f.title||""} onChange={e=>fxUpd(f.id,{title:e.target.value})} placeholder="Título del gasto"
                 style={{flex:"2 1 150px",minWidth:0,background:"#050f12",border:"1px solid #12303a",borderRadius:6,padding:"7px 9px",color:"#e2e8f4",fontSize:13,fontFamily:"'Outfit',sans-serif"}}/>
               <div style={{display:"flex",alignItems:"center",gap:4,flex:"1 1 110px"}}>
-                <span style={{color:"#1a5060",fontSize:12}}>$</span>
+                <span style={{color:"#4a8090",fontSize:12}}>$</span>
                 <input type="number" min="0" step="0.01" value={f.amount||""} onChange={e=>fxUpd(f.id,{amount:+e.target.value||0})} placeholder="Monto"
                   style={{width:"100%",background:"#050f12",border:"1px solid #12303a",borderRadius:6,padding:"7px 9px",color:"#fbbf24",fontSize:13,fontFamily:"'JetBrains Mono',monospace"}}/>
               </div>
-              <div style={{display:"flex",alignItems:"center",gap:5,flex:"1 1 130px",fontSize:12,color:"#1a5060"}}>
+              <div style={{display:"flex",alignItems:"center",gap:5,flex:"1 1 130px",fontSize:12,color:"#4a8090"}}>
                 <span>del</span>
                 <input type="number" min="1" max="31" value={f.dueFrom??""} onChange={e=>fxUpd(f.id,{dueFrom:e.target.value===""?null:+e.target.value})}
                   style={{width:44,background:"#050f12",border:"1px solid #12303a",borderRadius:6,padding:"7px 6px",color:"#e2e8f4",fontSize:13,fontFamily:"'JetBrains Mono',monospace",textAlign:"center"}}/>
@@ -6987,7 +7004,7 @@ function DayModal({date,sales,onClose,rate}) {
               return (
                 <tr key={s.id}>
                   <td><div style={{color:"#b0c0d8",fontSize:13}}>{s.productName}</div>{s.note&&<div style={{fontSize:11,color:"#6b7e9b"}}>{s.note}</div>}</td>
-                  <td style={{textAlign:"center",color:"#3a5070"}}>{s.qty}</td>
+                  <td style={{textAlign:"center",color:"#6a84a8"}}>{s.qty}</td>
                   <td style={{fontSize:10,fontFamily:"'JetBrains Mono',monospace",color:"#78939f"}}>
                     {fmtSerials(s.serials)}
                   </td>
