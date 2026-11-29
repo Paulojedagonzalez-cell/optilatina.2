@@ -166,8 +166,8 @@ async function dbLoadAll() {
     // Timeout de 5s: si Firebase no responde, la app arranca con datos locales
     const _timeout = new Promise((_, reject) =>
       setTimeout(() => reject(new Error("Firebase timeout")), 5000));
-    const [inventory, sales, expenses, deposits, investments, orders, purchases,
-           rate, payments, profilesData, dynProfiles, fixedExpenses] = await Promise.race([Promise.all([
+    const [inventory, sales, expenses, deposits, investments, orders, purchases, cashea,
+           rate, payments, profilesData, dynProfiles, fixedExpenses, casheaConfig, casheaBalances] = await Promise.race([Promise.all([
       DB.getAll("inventory", "name"),
       DB.getAll("sales",     "date"),
       DB.getAll("expenses",  "createdAt"),
@@ -175,14 +175,17 @@ async function dbLoadAll() {
       DB.getAll("investments","date"),
       DB.getAll("orders",    "createdAt"),
       DB.getAll("purchases", "date"),
+      DB.getAll("cashea",    "createdAt"),
       DB.getSetting("rate"),
       DB.getSetting("payments"),
       DB.getSetting("profilesData"),
       DB.getSetting("dynProfiles"),
       DB.getSetting("fixedExpenses"),
+      DB.getSetting("casheaConfig"),
+      DB.getSetting("casheaBalances"),
     ]), _timeout]);
-    return { inventory, sales, expenses, deposits, investments, orders, purchases,
-             rate, payments, profilesData, dynProfiles, fixedExpenses };
+    return { inventory, sales, expenses, deposits, investments, orders, purchases, cashea,
+             rate, payments, profilesData, dynProfiles, fixedExpenses, casheaConfig, casheaBalances };
   } catch (e) {
     console.error("Firebase load error:", e);
     return null;
@@ -437,8 +440,10 @@ const normMethod = m => m==="cash" ? "efectivo" : m==="bank" ? "pagoMovil" : (m 
 const methodCur  = m => METHOD_INFO[normMethod(m)]?.cur || "USD";
 const methodLbl  = m => { const i = METHOD_INFO[normMethod(m)]; return i ? `${i.icon} ${i.label}` : m; };
 
-// Suma entradas de dinero por metodo y moneda (ventas directas + abonos de apartados)
-const moneyIn = (salesList, ordersList, fromDate, toDate) => {
+// Suma entradas de dinero por metodo y moneda (ventas directas + abonos de apartados
+// + inicial y cuotas cobradas de Cashea). El financiado de Cashea NUNCA entra aquí:
+// solo cuenta como caja la inicial el día de la venta y cada cuota el día que se cobra.
+const moneyIn = (salesList, ordersList, fromDate, toDate, casheaList=[]) => {
   const inRange = d => d && d >= fromDate && d <= toDate;
   const acc = {}; // {metodo: {usd, bs}}
   const add = (method, usd, bs) => {
@@ -450,6 +455,13 @@ const moneyIn = (salesList, ordersList, fromDate, toDate) => {
   ordersList.forEach(o => (o.payments||[]).forEach(p => {
     if (inRange(p.date)) add(p.method, p.amount, p.amountBs ?? 0);
   }));
+  (casheaList||[]).forEach(c => {
+    if (c.estado==="CANCELADA") return;
+    if (inRange(c.fecha) && (c.inicialUsd||0) > 0) add(c.inicialMetodo, c.inicialUsd, c.inicialBs ?? 0);
+    (c.cuotas||[]).forEach(q => {
+      if (q.estado==="PAGADA_CLIENTE" && inRange(q.fechaPago)) add(q.metodo, q.montoUsd, q.montoBs ?? 0);
+    });
+  });
   let totUSD = 0, totBs = 0, totUSDT = 0;
   Object.entries(acc).forEach(([m,v]) => {
     const cur = methodCur(m);
@@ -462,6 +474,54 @@ const moneyIn = (salesList, ordersList, fromDate, toDate) => {
 
 const orderPaid    = o => (o.payments||[]).reduce((s,p)=>s+p.amount,0);
 const orderBalance = o => Math.max(0, (o.total||0) - orderPaid(o));
+
+// ── CASHEA (compra ahora, paga después) ──────────────────────────────────────
+// Config editable. La comisión y la inicial NO se calculan solas: el % es
+// configurable y la inicial la escribe el cajero (la app solo arma las cuotas).
+const DEFAULT_CASHEA_CONFIG = { comisionPct: 4, comisionBase: "total", diasCuota: 14, diasGracia: 2 };
+const CASHEA_LINEAS = ["PRINCIPAL","COTIDIANA","ONLINE","LINK"];
+// Estados de cuota con su color y etiqueta.
+const CUOTA_EST = {
+  PENDIENTE:        {lbl:"Pendiente",        color:"#8aa0b8"},
+  PAGADA_CLIENTE:   {lbl:"Pagada",           color:"#34d399"},
+  VENCIDA:          {lbl:"Vencida",          color:"#f87171"},
+  ASUMIDA_CASHEA:   {lbl:"Asumida Cashea",   color:"#60a5fa"},
+  LIQUIDADA_BALANCE:{lbl:"Liquidada balance",color:"#a78bfa"},
+};
+// Suma/resta de días sobre una fecha YYYY-MM-DD (mediodía para evitar saltos de zona).
+const addDays = (dateStr, n) => { const d = new Date((dateStr||today())+"T12:00"); d.setDate(d.getDate()+Number(n||0)); return d.toISOString().slice(0,10); };
+const round2 = n => Math.round((Number(n)||0)*100)/100;
+// Arma el plan de cuotas con centavos enteros: la última absorbe el redondeo.
+function buildCuotas(financiado, numCuotas, fechaVenta, diasCuota=14) {
+  const n = Math.max(1, Math.floor(Number(numCuotas)||1));
+  const cents = Math.round((Number(financiado)||0)*100);
+  const base = Math.floor(cents / n);
+  const cuotas = [];
+  for (let i=1; i<=n; i++) {
+    const montoCents = i<n ? base : cents - base*(n-1);
+    cuotas.push({
+      numero:i, vence:addDays(fechaVenta, diasCuota*i), montoUsd: montoCents/100,
+      estado:"PENDIENTE", fechaPago:null, metodo:null, referencia:null, banco:null,
+      moneda:"USD", montoBs:null, tasaBcv:null, balanceId:null,
+    });
+  }
+  return cuotas;
+}
+// Comisión de una venta Cashea según su base (total o financiado) y %.
+const comisionDe = (c, cfg=DEFAULT_CASHEA_CONFIG) =>
+  round2(((cfg.comisionBase==="financiado" ? (c.financiadoUsd||0) : (c.totalUsd||0)) * (c.comisionPct ?? cfg.comisionPct)) / 100);
+// Cuotas que aún se deben (no pagadas por el cliente ni liquidadas en balance).
+const casheaPorCobrar = c => (c.cuotas||[]).filter(q => ["PENDIENTE","VENCIDA","ASUMIDA_CASHEA"].includes(q.estado));
+const casheaSaldo = c => casheaPorCobrar(c).reduce((s,q)=>s+(q.montoUsd||0),0);
+// ¿Una cuota PENDIENTE ya pasó los días de gracia? (para marcarla VENCIDA).
+const cuotaVencida = (q, gracia=2) => q.estado==="PENDIENTE" && q.vence && addDays(q.vence, gracia) < today();
+// Estado general de la venta a partir de sus cuotas.
+const casheaEstado = c => {
+  if (c.estado==="CANCELADA") return "CANCELADA";
+  const qs = c.cuotas||[];
+  if (qs.length && qs.every(q => ["PAGADA_CLIENTE","LIQUIDADA_BALANCE"].includes(q.estado))) return "COMPLETADA";
+  return "ACTIVA";
+};
 
 // Umbral de reposicion por producto (configurable; 3 por defecto)
 const lowAt = p => p.minStock ?? 3;
@@ -657,6 +717,9 @@ export default function App() {
   const [investments,  setInvestments]  = useState([]);
   const [purchases,    setPurchases]    = useState([]); // historial de compras a distribuidores
   const [orders,       setOrders]       = useState([]); // apartados con abonos
+  const [cashea,       setCashea]       = useState([]); // ventas Cashea (BNPL) con sus cuotas
+  const [casheaConfig, setCasheaConfig] = useState(DEFAULT_CASHEA_CONFIG);
+  const [casheaBalances, setCasheaBalances] = useState([]); // liquidaciones semanales con Cashea
   const [rate,         setRateState]    = useState(36.5);
   const [payments,     setPayments]     = useState(DEFAULT_PAYMENTS);
   const [profilesData, setProfilesData] = useState(DEFAULT_PROFILES_DATA);
@@ -684,6 +747,9 @@ export default function App() {
           setExpenses(b.expenses ?? []);
           setInvestments(b.investments ?? []);
           setOrders(b.orders ?? []);
+          setCashea(b.cashea ?? []);
+          if (b.casheaConfig) setCasheaConfig(b.casheaConfig);
+          setCasheaBalances(b.casheaBalances ?? []);
           if (b.rate         != null) setRateState(b.rate);
           if (b.payments     != null) setPayments(b.payments);
           if (b.profilesData != null) setProfilesData(b.profilesData);
@@ -707,6 +773,9 @@ export default function App() {
         setInvestments(data.investments ?? []);
         setPurchases(data.purchases ?? []);
         setOrders(data.orders ?? []);
+        setCashea(data.cashea ?? []);
+        if (data.casheaConfig   !== null) setCasheaConfig(data.casheaConfig);
+        if (data.casheaBalances !== null) setCasheaBalances(data.casheaBalances);
         if (data.rate         !== null) setRateState(data.rate);
         if (data.payments     !== null) setPayments(data.payments);
         if (data.profilesData !== null) setProfilesData(data.profilesData);
@@ -729,14 +798,14 @@ export default function App() {
       try {
         localStorage.setItem("ol_backup", JSON.stringify({
           inventory: inventory.map(({photo, ...rest}) => rest),
-          sales, deposits, expenses, investments, orders,
-          rate, payments, profilesData, fixedExpenses,
+          sales, deposits, expenses, investments, orders, cashea,
+          rate, payments, profilesData, fixedExpenses, casheaConfig, casheaBalances,
           dynProfiles: dynProfiles.map(({photo, storeLogo, ...rest}) => rest),
         }));
       } catch {}
     }, 1500);
     return () => clearTimeout(t);
-  }, [loading, inventory, sales, deposits, expenses, investments, orders, rate, payments, profilesData, dynProfiles, fixedExpenses]);
+  }, [loading, inventory, sales, deposits, expenses, investments, orders, cashea, rate, payments, profilesData, dynProfiles, fixedExpenses, casheaConfig, casheaBalances]);
 
   // Sesion recordada: si el usuario marco "Recordar mi sesion", entrar directo
   useEffect(() => {
@@ -761,7 +830,10 @@ export default function App() {
       DB.listen("investments", d => setInvestments(d)),
       DB.listen("purchases",   d => setPurchases(d)),
       DB.listen("orders",      d => setOrders(d)),
+      DB.listen("cashea",      d => setCashea(d)),
       DB.listen("recovery",    d => setRecovery(d)),
+      DB.listenSetting("casheaConfig",   v => { if (v) setCasheaConfig(v); }),
+      DB.listenSetting("casheaBalances", v => { if (v) setCasheaBalances(v); }),
       DB.listenSetting("rate",          v => setRateState(v)),
       DB.listenSetting("payments",      v => setPayments(v)),
       DB.listenSetting("profilesData",  v => setProfilesData(v)),
@@ -792,6 +864,15 @@ export default function App() {
     await DB.upsertMany("orders", d);
     await Promise.all(removed.map(o => DB.delete("orders", o.id)));
   }, [orders]);
+
+  const saveCashea = useCallback(async d => {
+    const removed = cashea.filter(o => !d.find(x => x.id === o.id));
+    setCashea(d);
+    await DB.upsertMany("cashea", d);
+    await Promise.all(removed.map(o => DB.delete("cashea", o.id)));
+  }, [cashea]);
+  const saveCasheaConfig   = useCallback(async d => { setCasheaConfig(d);   await dbSaveSetting("casheaConfig", d); }, []);
+  const saveCasheaBalances = useCallback(async d => { setCasheaBalances(d); await dbSaveSetting("casheaBalances", d); }, []);
 
   const saveDeposits    = useCallback(async d => {
     const removed = deposits.filter(x => !d.find(y => y.id === x.id));
@@ -919,7 +1000,7 @@ export default function App() {
   // Cambio directo de perfil (solo owner, desde Gestion): entra de lleno al
   // otro perfil. La sesion recordada sigue siendo la suya — al recargar vuelve.
   const switchTo = id => { setViewAs(null); setProfile(id); };
-  const shared = { inventory, sales, rate, deposits, expenses, investments, purchases, orders, recovery, payments, profilesData, dynProfiles, fixedExpenses, distributors, storeFilter, setStoreFilter, saveInv, saveSal, clearSales, saveRate, saveDeposits, savePayments, savePD, saveExpenses, saveInvestments, savePurchases, saveOrders, saveDynProfiles, saveFixedExpenses, saveDistributors, setViewAs, switchTo, refreshData, onLogout:handleLogout };
+  const shared = { inventory, sales, rate, deposits, expenses, investments, purchases, orders, cashea, casheaConfig, casheaBalances, recovery, payments, profilesData, dynProfiles, fixedExpenses, distributors, storeFilter, setStoreFilter, saveInv, saveSal, clearSales, saveRate, saveDeposits, savePayments, savePD, saveExpenses, saveInvestments, savePurchases, saveOrders, saveCashea, saveCasheaConfig, saveCasheaBalances, saveDynProfiles, saveFixedExpenses, saveDistributors, setViewAs, switchTo, refreshData, onLogout:handleLogout };
 
   // "Ver como": el propietario puede ver la app tal cual la ve otro perfil
   if (viewAs && p?.id === "owner") {
@@ -1210,9 +1291,10 @@ function LoginScreen({ onSelect, dynProfiles }) {
 }
 
 // ── Store View (pantalla tienda) ──────────────────────────────────────────────
-function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrders, saveInv, saveSal, expenses = [], saveExpenses, refreshData, onLogout }) {
+function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrders, saveInv, saveSal, expenses = [], saveExpenses, cashea = [], saveCashea, casheaConfig = DEFAULT_CASHEA_CONFIG, refreshData, onLogout }) {
   const isMobile = useIsMobile();
   const [showApart,  setShowApart] = useState(false);
+  const [showCashea, setShowCashea]= useState(false);
   const [showGasto,  setShowGasto] = useState(false);
   const [gasto,      setGasto]     = useState({title:"", amount:"", date:today(), note:""});
   const [gastoBusy,  setGastoBusy] = useState(false);
@@ -1397,6 +1479,25 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
         </div>
       )}
 
+      {/* Venta con Cashea (compra a crédito) */}
+      {showCashea && (
+        <div style={{position:"fixed",inset:0,background:"#040d10",zIndex:200,overflow:"auto",padding:"calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 16px)"}}>
+          <div style={{maxWidth:620,margin:"0 auto"}}>
+            <button className="btn-g" onClick={()=>setShowCashea(false)} style={{marginBottom:14,padding:"11px 18px",fontSize:14}}>← Volver a facturas</button>
+            <CasheaSaleForm inventory={inventory} cashea={cashea} rate={rate} casheaConfig={casheaConfig} profile={profile} isMobile={isMobile}
+              onClose={()=>setShowCashea(false)}
+              onSave={async (doc, prod) => {
+                if (prod && !prod.isService) { const { newInv } = deductUnit(inventory, prod.id); await saveInv(newInv); }
+                await saveCashea([...(cashea||[]), doc]);
+                setShowCashea(false);
+                setSuccess({ total: doc.totalUsd, cashea: true, saldo: doc.financiadoUsd, cliente: doc.cliente });
+                setTimeout(() => { printCashea(doc, rate); }, 200);
+                setTimeout(() => setSuccess(null), 3400);
+              }}/>
+          </div>
+        </div>
+      )}
+
       {/* Registrar gasto de tienda */}
       {showGasto && (
         <div className="ov" onClick={e=>{if(e.target===e.currentTarget)setShowGasto(false);}}>
@@ -1432,11 +1533,11 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
       {/* Éxito */}
       {success && (
         <div style={{position:"fixed",inset:0,background:"rgba(4,13,16,.97)",zIndex:300,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:10,textAlign:"center",padding:"20px"}}>
-          <div style={{fontSize:72}}>{success.apartado ? "🧾" : "✅"}</div>
-          <div style={{fontSize:26,fontWeight:800,color:success.apartado?"#e8c96a":"#34d399"}}>{success.apartado ? "¡Apartado guardado!" : "¡Factura registrada!"}</div>
+          <div style={{fontSize:72}}>{success.cashea ? "🛒" : success.apartado ? "🧾" : "✅"}</div>
+          <div style={{fontSize:26,fontWeight:800,color:success.cashea?"#2dcfe8":success.apartado?"#e8c96a":"#34d399"}}>{success.cashea ? "¡Venta Cashea registrada!" : success.apartado ? "¡Apartado guardado!" : "¡Factura registrada!"}</div>
           <div style={{fontSize:18,color:"#1a5060"}}>Total <span style={{color:"#fff",fontFamily:"'JetBrains Mono',monospace"}}>{fmtUSD(success.total)}</span></div>
           <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:14,color:"#fbbf24"}}>{fmtBs(success.total,rate)}</div>
-          {success.apartado && success.saldo>0 && <div style={{fontSize:14,color:"#fbbf24",marginTop:4}}>Saldo pendiente: <strong>{fmtUSD(success.saldo)}</strong>{success.cliente?` · ${success.cliente}`:""}</div>}
+          {(success.apartado||success.cashea) && success.saldo>0 && <div style={{fontSize:14,color:"#fbbf24",marginTop:4}}>{success.cashea?"Financiado a cuotas":"Saldo pendiente"}: <strong>{fmtUSD(success.saldo)}</strong>{success.cliente?` · ${success.cliente}`:""}</div>}
         </div>
       )}
 
@@ -1457,6 +1558,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
           </div>
           <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",justifyContent:"flex-end"}}>
             <button className="btn-p" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,background:"linear-gradient(135deg,#7a5a0a,#b8860b)"}} onClick={()=>setShowApart(true)}>🧾{isMobile?"":" Apartados"}{pendientes.length>0&&<span style={{background:"#2a1e08",borderRadius:10,padding:"0 6px",fontSize:10}}>{pendientes.length}</span>}</button>
+            <button className="btn-p" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,background:"linear-gradient(135deg,#0a5a6a,#0e7a8c)"}} onClick={()=>setShowCashea(true)}>🛒{isMobile?"":" Cashea"}</button>
             <button className="btn-p" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,background:"linear-gradient(135deg,#5a2a0a,#8a3a10)"}} onClick={()=>{setGasto({title:"",amount:"",date:today(),note:""});setGastoOk(false);setShowGasto(true);}}>🛒{isMobile?"":" Gasto"}</button>
             <RefreshBtn refreshData={refreshData} label={false} style={{padding:"6px 10px"}}/>
             <button onClick={onLogout} className="btn-g" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,borderColor:"#1a3040"}}>
@@ -1741,12 +1843,12 @@ function CameraModal({ onClose, onDetect }) {
 }
 
 // ── Admin View ────────────────────────────────────────────────────────────────
-function AdminView({ profile, inventory, sales, rate, deposits, expenses, investments, purchases = [], orders, recovery = [], payments, profilesData, dynProfiles, fixedExpenses = DEFAULT_FIXED, distributors = DEFAULT_DISTRIBUTORS, storeFilter, setStoreFilter, saveInv, saveSal, clearSales, saveRate, saveDeposits, savePayments, savePD, saveExpenses, saveInvestments, savePurchases, saveOrders, saveDynProfiles, saveFixedExpenses, saveDistributors, setViewAs, switchTo, refreshData, onLogout }) {
+function AdminView({ profile, inventory, sales, rate, deposits, expenses, investments, purchases = [], orders, cashea = [], casheaConfig = DEFAULT_CASHEA_CONFIG, casheaBalances = [], recovery = [], payments, profilesData, dynProfiles, fixedExpenses = DEFAULT_FIXED, distributors = DEFAULT_DISTRIBUTORS, storeFilter, setStoreFilter, saveInv, saveSal, clearSales, saveRate, saveDeposits, savePayments, savePD, saveExpenses, saveInvestments, savePurchases, saveOrders, saveCashea, saveCasheaConfig, saveCasheaBalances, saveDynProfiles, saveFixedExpenses, saveDistributors, setViewAs, switchTo, refreshData, onLogout }) {
   // La contadora: maneja inventario/precios, sube facturas, confirma recibos y
   // ve toda la asesoría financiera. No ve el reparto 55/45 (eso es isSocio) ni
   // Gestión (solo dueño). Se le ocultan Caja e Historial (operativo puro).
   const navAllowed = id => isGestion(profile)
-    ? ["dash","stats","week","finanzas","inv","compras","apart","analisis","cierre","miperfil","confirmar"].includes(id)
+    ? ["dash","stats","week","finanzas","inv","compras","apart","cashea","analisis","cierre","miperfil","confirmar"].includes(id)
     : true;
   const [tab,       setTab]      = useState("dash");
   useEffect(() => { if (!navAllowed(tab)) setTab("dash"); }, [tab]);
@@ -1840,6 +1942,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
     {id:"dash",    I:IHome,   l:"Inicio"},
     ...(verConfirmar ? [{id:"confirmar",I:ITag,l:"Confirmar"}] : []),
     {id:"apart",   I:ITag,    l:"Apartados"},
+    {id:"cashea",  I:ICash,   l:"Cashea"},
     {id:"stats",   I:IStats,  l:"Stats"},
     {id:"caja",    I:ICash,   l:"Caja"},
     {id:"inv",     I:IBox,    l:"Inventario"},
@@ -1988,14 +2091,15 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
             <span style={{fontSize:12,color:"#e8c96a",textDecoration:"underline"}}>Resolver en Gestión →</span>
           </div>
         )}
-        {tab==="dash"     && <DashTab    {...{todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos,weekAbonos,todayApartProf,weekApartProf,totalInvested,totalRetail,inventory,byDate,sortedDates,lowStock,setDD,rate,storeFilter,storeProfiles,isMobile,deltas,orders,fixedExpenses,expenses,saveOrders,saveInv,sales,saveSal,profile}} />}
+        {tab==="dash"     && <DashTab    {...{todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos,weekAbonos,todayApartProf,weekApartProf,totalInvested,totalRetail,inventory,byDate,sortedDates,lowStock,setDD,rate,storeFilter,storeProfiles,isMobile,deltas,orders,cashea,fixedExpenses,expenses,saveOrders,saveInv,sales,saveSal,profile}} />}
         {tab==="stats"    && <StatsTab   {...{sales:filteredSales,orders,expenses,rate,isMobile,profile,fixedExpenses}} />}
         {tab==="week"     && <WeekTab    {...{byDate,sortedDates,weekRev,weekProf,ws,setDD,rate,dynProfiles,isMobile}} />}
         {tab==="confirmar"&& <ConfirmarTab {...{sales,orders,expenses,saveSal,saveOrders,saveExpenses,rate,dynProfiles,isMobile}} />}
         {tab==="finanzas" && <FinanzasTab {...{sales:filteredSales,allSales:sales,orders,expenses,investments,inventory,rate,saveExpenses,saveInvestments,profile,isMobile,fixedExpenses,saveFixedExpenses,dynProfiles,saveDynProfiles}} />}
         {tab==="apart"    && <ApartadosTab {...{orders,saveOrders,rate,profile,isMobile,inventory,saveInv,sales,saveSal}} />}
-        {tab==="caja"     && <CajaTab    {...{sales:filteredSales,deposits,saveDeposits,rate,payments,isMobile,orders}} />}
-        {tab==="cierre"   && <CierreTab {...{sales,expenses,orders,rate,dynProfiles,profile}} />}
+        {tab==="cashea"   && <CasheaTab {...{cashea,saveCashea,casheaConfig,saveCasheaConfig,casheaBalances,saveCasheaBalances,inventory,saveInv,sales,rate,isMobile,profile}} />}
+        {tab==="caja"     && <CajaTab    {...{sales:filteredSales,deposits,saveDeposits,rate,payments,isMobile,orders,cashea}} />}
+        {tab==="cierre"   && <CierreTab {...{sales,expenses,orders,rate,dynProfiles,profile,cashea}} />}
         {tab==="inv"      && <InvTab     {...{inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,isMobile,distributors,saveDistributors,canEdit:canEditInventory(profile)}} />}
         {tab==="analisis" && <AnalisisTab {...{inventory,sales:filteredSales,orders,purchases,rate,isMobile,expenses,fixedExpenses,profile}} />}
         {tab==="compras"  && <ComprasTab {...{purchases,savePurchases,rate,isMobile}} />}
@@ -2070,6 +2174,480 @@ function ConfirmRow({ item, kind, workerName, rate, onConfirm, onReject }) {
         <button onClick={go} disabled={busy} style={{background:"#0f2820",border:"1px solid #1a5a30",borderRadius:8,padding:"8px 14px",color:"#34d399",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"'Outfit',sans-serif"}}>{busy?"…":"✓ Confirmar"}</button>
         {onReject && <button onClick={onReject} title="Rechazar y borrar" style={{background:"#1a0808",border:"1px solid #4a1010",borderRadius:8,padding:"8px 11px",color:"#f87171",fontSize:12,cursor:"pointer",fontFamily:"'Outfit',sans-serif"}}>🗑</button>}
       </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CASHEA — compra ahora, paga después (BNPL)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Descuenta 1 unidad de un producto del inventario (por seriales) y devuelve el
+// inventario nuevo + los seriales asignados. No muta el inventario original.
+function deductUnit(inventory, productId) {
+  const newInv = inventory.map(p => ({ ...p }));
+  const prodInv = newInv.find(p => p.id === productId);
+  let assignedSerials = [];
+  if (prodInv && !prodInv.isService && prodInv.serials) {
+    const ordered = [...prodInv.serials].sort((a, b) => (isAutoCode(a) ? 0 : 1) - (isAutoCode(b) ? 0 : 1));
+    assignedSerials = ordered.slice(0, 1);
+    prodInv.serials = ordered.slice(1);
+  }
+  return { newInv, assignedSerials };
+}
+
+// Abre una ventana e imprime el recibo "VENTA CON CASHEA".
+function printCashea(c, rate) {
+  const filas = (c.cuotas||[]).map(q =>
+    `<tr><td>#${q.numero}</td><td>${q.vence}</td><td style="text-align:right">$${(q.montoUsd||0).toFixed(2)}</td></tr>`).join("");
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Recibo Cashea ${c.orden||""}</title>
+  <style>body{font-family:system-ui,Arial,sans-serif;color:#111;max-width:360px;margin:0 auto;padding:16px;font-size:13px}
+  h2{margin:0 0 2px}.muted{color:#666;font-size:12px}.row{display:flex;justify-content:space-between;margin:3px 0}
+  table{width:100%;border-collapse:collapse;margin-top:6px}td,th{border-bottom:1px solid #ddd;padding:4px 2px;font-size:12px}
+  .tot{font-weight:700}.tag{background:#eef;border:1px solid #99c;border-radius:6px;padding:2px 8px;font-size:11px;display:inline-block}</style></head>
+  <body onload="window.print()">
+  <div style="text-align:center;margin-bottom:8px"><h2>OptiLatina</h2><span class="tag">VENTA CON CASHEA</span></div>
+  <div class="row"><span class="muted">N° orden Cashea</span><b>${c.orden||"—"}</b></div>
+  <div class="row"><span class="muted">Fecha</span><span>${c.fecha||""}</span></div>
+  <div class="row"><span class="muted">Cliente</span><span>${c.cliente||""} ${c.cedula?("· "+c.cedula):""}</span></div>
+  ${c.productName?`<div class="row"><span class="muted">Producto</span><span>${c.productName}</span></div>`:""}
+  <hr>
+  <div class="row tot"><span>Total</span><span>$${(c.totalUsd||0).toFixed(2)}</span></div>
+  <div class="row"><span class="muted">Inicial (${methodLbl(c.inicialMetodo)})</span><span>$${(c.inicialUsd||0).toFixed(2)}</span></div>
+  <div class="row"><span class="muted">Financiado</span><span>$${(c.financiadoUsd||0).toFixed(2)}</span></div>
+  <div class="muted" style="margin-top:8px">Plan de cuotas (cada ${c.cuotas?.length?Math.max(1,Math.round((new Date(c.cuotas[0].vence)-new Date(c.fecha))/86400000)):14} días):</div>
+  <table><thead><tr><th>Cuota</th><th>Vence</th><th style="text-align:right">Monto</th></tr></thead><tbody>${filas}</tbody></table>
+  <p class="muted" style="margin-top:10px">El cliente paga las cuotas a las cuentas de la óptica y las reporta en su app de Cashea. Tasa BCV del día del pago para montos en Bs.</p>
+  </body></html>`;
+  try { const w = window.open("", "_blank"); if (w) { w.document.write(html); w.document.close(); } else alert("Permite las ventanas emergentes para imprimir el recibo."); } catch { alert("No se pudo abrir el recibo."); }
+}
+
+// ── Formulario de nueva venta Cashea (lo usa el empleado y la administración) ──
+function CasheaSaleForm({ inventory=[], cashea=[], rate, casheaConfig=DEFAULT_CASHEA_CONFIG, profile, onSave, onClose, isMobile }) {
+  const [f, setF] = useState({ orden:"", cedula:"", cliente:"", linea:"PRINCIPAL", productId:"", total:"", inicial:"", metodo:"efectivo", numCuotas:3, notas:"" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const set = (k,v) => setF(d => ({ ...d, [k]: v }));
+
+  const prod   = inventory.find(p => p.id === f.productId);
+  const total  = Number(f.total)   || 0;
+  const inicial= Number(f.inicial) || 0;
+  const nCuotas= Math.max(1, Math.floor(Number(f.numCuotas)||1));
+  const financiado = round2(Math.max(0, total - inicial));
+  const cuotas = buildCuotas(financiado, nCuotas, today(), casheaConfig.diasCuota);
+  const comision = round2(((casheaConfig.comisionBase==="financiado" ? financiado : total) * casheaConfig.comisionPct) / 100);
+  const ordenDup = f.orden.trim() && cashea.some(c => (c.orden||"").trim().toLowerCase() === f.orden.trim().toLowerCase());
+  const stockBajo = prod && !prod.isService && getStock(prod) < 1;
+  const valid = f.orden.trim() && !ordenDup && f.cedula.trim() && total>0 && inicial>=0 && inicial<=total && nCuotas>=1 && !stockBajo;
+
+  const guardar = async () => {
+    if (!valid || busy) return;
+    setBusy(true); setErr("");
+    try {
+      const isBs = methodCur(f.metodo)==="Bs";
+      const doc = {
+        id: uid(), orden: f.orden.trim(), cedula: f.cedula.trim(), cliente: f.cliente.trim() || "Cliente Cashea",
+        linea: f.linea, fecha: today(),
+        productId: prod?.id || null, productName: prod?.name || f.cliente.trim() || "Venta Cashea", cat: prod?.cat || null,
+        qty: 1, cost: prod?.cost || 0,
+        totalUsd: round2(total), inicialUsd: round2(inicial), inicialMetodo: f.metodo,
+        inicialBs: isBs ? round2(inicial*rate) : null, rate,
+        financiadoUsd: financiado, numCuotas: nCuotas,
+        comisionPct: casheaConfig.comisionPct, comisionBase: casheaConfig.comisionBase, comisionUsd: comision,
+        cuotas, estado: "ACTIVA", confirmed: false,
+        storeId: profile?.id || null, registeredBy: profile?.id || null,
+        createdAt: new Date().toISOString(), notas: f.notas || "", historial: [],
+      };
+      await onSave(doc, prod);
+    } catch (e) {
+      console.error("Cashea save error:", e);
+      setErr("No se pudo guardar. Revisa tu conexión e intenta de nuevo.");
+      setBusy(false);
+    }
+  };
+
+  const field = { background:"#0a1420", border:"1px solid #16303a", borderRadius:8, padding:"9px 11px", color:"#e2e8f4", fontSize:14, width:"100%", fontFamily:"'Outfit',sans-serif" };
+  return (
+    <div className="card" style={{maxWidth:560, width:"100%", display:"flex", flexDirection:"column", gap:12}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <div style={{fontSize:17,fontWeight:800,color:"#fff"}}>🛒 Venta con Cashea</div>
+        {onClose && <button onClick={onClose} style={{background:"transparent",border:"none",color:"#6f82a0",cursor:"pointer",fontSize:22}}>×</button>}
+      </div>
+      <div style={{fontSize:12,color:"#7aa9b8",marginTop:-6}}>Copia los montos EXACTOS de la orden de Cashea. La inicial la escribes tú; la app arma las cuotas.</div>
+
+      <div style={{display:"grid",gridTemplateColumns:isMobile?"1fr":"1fr 1fr",gap:10}}>
+        <div className="field"><label>N° de orden Cashea *</label><input style={field} value={f.orden} onChange={e=>set("orden",e.target.value)} placeholder="Del portal de aliados"/></div>
+        <div className="field"><label>Cédula del cliente *</label><input style={field} value={f.cedula} onChange={e=>set("cedula",e.target.value)} placeholder="V-12345678"/></div>
+        <div className="field"><label>Nombre del cliente</label><input style={field} value={f.cliente} onChange={e=>set("cliente",e.target.value)} placeholder="Opcional"/></div>
+        <div className="field"><label>Línea</label>
+          <select style={field} value={f.linea} onChange={e=>set("linea",e.target.value)}>{CASHEA_LINEAS.map(l=><option key={l} value={l}>{l}</option>)}</select>
+        </div>
+        <div className="field" style={{gridColumn:isMobile?"auto":"1/-1"}}><label>Producto (descuenta del inventario)</label>
+          <select style={field} value={f.productId} onChange={e=>{const p=inventory.find(x=>x.id===e.target.value); set("productId",e.target.value); if(p&&!f.total) set("total",String(p.price||""));}}>
+            <option value="">— Sin producto del inventario —</option>
+            {inventory.filter(p=>p.isService||getStock(p)>0).map(p=><option key={p.id} value={p.id}>{p.name} · {p.isService?"servicio":`${getStock(p)} en stock`} · ${Number(p.price||0).toFixed(2)}</option>)}
+          </select>
+        </div>
+        <div className="field"><label>Total de la venta (USD) *</label><input type="number" min="0" step="0.01" style={field} value={f.total} onChange={e=>set("total",e.target.value)} placeholder="0.00"/></div>
+        <div className="field"><label>Inicial pagada (USD) *</label><input type="number" min="0" step="0.01" style={field} value={f.inicial} onChange={e=>set("inicial",e.target.value)} placeholder="0.00"/></div>
+        <div className="field"><label>Método de la inicial</label>
+          <select style={field} value={f.metodo} onChange={e=>set("metodo",e.target.value)}>
+            {Object.entries(METHOD_INFO).filter(([k])=>k!=="cashea").map(([k,v])=><option key={k} value={k}>{v.icon} {v.label}</option>)}
+          </select>
+        </div>
+        <div className="field"><label>N° de cuotas</label><input type="number" min="1" max="12" step="1" style={field} value={f.numCuotas} onChange={e=>set("numCuotas",e.target.value)}/></div>
+      </div>
+
+      {total>0 && (
+        <div style={{background:"#071418",border:"1px solid #12303a",borderRadius:10,padding:"12px 14px"}}>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}><span style={{color:"#8aa0b8"}}>Financiado (a cuotas)</span><b style={{color:"#fbbf24",fontFamily:"'JetBrains Mono',monospace"}}>{fmtUSD(financiado)}</b></div>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:8}}><span style={{color:"#8aa0b8"}}>Comisión Cashea ({casheaConfig.comisionPct}% s/ {casheaConfig.comisionBase})</span><b style={{color:"#f87171",fontFamily:"'JetBrains Mono',monospace"}}>−{fmtUSD(comision)}</b></div>
+          <div style={{display:"flex",flexDirection:"column",gap:4}}>
+            {cuotas.map(q=>(
+              <div key={q.numero} style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#b0c0d8"}}>
+                <span>Cuota {q.numero} · {q.vence}</span>
+                <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#60a5fa"}}>{fmtUSD(q.montoUsd)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {ordenDup && <div style={{fontSize:12,color:"#f87171"}}>⚠️ Ya existe una venta con esa orden Cashea.</div>}
+      {stockBajo && <div style={{fontSize:12,color:"#f87171"}}>⚠️ Ese producto no tiene stock disponible.</div>}
+      {inicial>total && <div style={{fontSize:12,color:"#f87171"}}>⚠️ La inicial no puede ser mayor que el total.</div>}
+      {err && <div style={{fontSize:12,color:"#f87171"}}>{err}</div>}
+
+      <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+        {onClose && <button className="btn-g" onClick={onClose}>Cancelar</button>}
+        <button className="btn-p" onClick={guardar} disabled={!valid||busy} style={{opacity:(!valid||busy)?.6:1}}><ICheck/>{busy?"Guardando…":"Registrar venta Cashea"}</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Modal: registrar el pago de una cuota ──
+function CasheaPagoModal({ venta, cuota, rate, onClose, onSave }) {
+  const [p, setP] = useState({ fecha: today(), monto: String(cuota.montoUsd||""), moneda:"USD", tasa:String(rate), banco:"", referencia:"", metodo:"efectivo" });
+  const set = (k,v)=>setP(d=>({...d,[k]:v}));
+  const monto = Number(p.monto)||0;
+  const difMonto = Math.abs(monto - (cuota.montoUsd||0)) > 0.01;
+  const field = { background:"#0a1420", border:"1px solid #16303a", borderRadius:8, padding:"9px 11px", color:"#e2e8f4", fontSize:14, width:"100%" };
+  const guardar = () => {
+    if (!p.referencia.trim()) return;
+    onSave({
+      estado:"PAGADA_CLIENTE", fechaPago:p.fecha, metodo:p.metodo,
+      referencia:p.referencia.trim(), banco:p.banco.trim()||null, moneda:p.moneda,
+      montoBs: p.moneda==="VES" ? round2(monto*(Number(p.tasa)||rate)) : null,
+      tasaBcv: p.moneda==="VES" ? (Number(p.tasa)||rate) : null,
+    });
+  };
+  return (
+    <div className="ov" onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+      <div className="modal" style={{maxWidth:420,display:"flex",flexDirection:"column",gap:11}}>
+        <div style={{fontSize:16,fontWeight:700,color:"#fff"}}>💵 Registrar pago — Cuota {cuota.numero}</div>
+        <div style={{fontSize:12,color:"#7aa9b8",marginTop:-4}}>Orden {venta.orden} · {venta.cliente} · vence {cuota.vence} · {fmtUSD(cuota.montoUsd)}</div>
+        <div className="rg2" style={{gap:10}}>
+          <div className="field"><label>Fecha del pago</label><input type="date" style={field} value={p.fecha} onChange={e=>set("fecha",e.target.value)}/></div>
+          <div className="field"><label>Moneda</label><select style={field} value={p.moneda} onChange={e=>set("moneda",e.target.value)}><option value="USD">USD</option><option value="VES">Bs (VES)</option></select></div>
+          <div className="field"><label>Monto ({p.moneda})</label><input type="number" step="0.01" style={field} value={p.monto} onChange={e=>set("monto",e.target.value)}/></div>
+          {p.moneda==="VES" && <div className="field"><label>Tasa BCV</label><input type="number" step="0.01" style={field} value={p.tasa} onChange={e=>set("tasa",e.target.value)}/></div>}
+          <div className="field"><label>Banco</label><input style={field} value={p.banco} onChange={e=>set("banco",e.target.value)} placeholder="Banco receptor"/></div>
+          <div className="field"><label>Referencia *</label><input style={field} value={p.referencia} onChange={e=>set("referencia",e.target.value)} placeholder="N° de referencia"/></div>
+        </div>
+        {difMonto && <div style={{fontSize:12,color:"#fbbf24"}}>⚠️ El monto no coincide con la cuota ({fmtUSD(cuota.montoUsd)}).</div>}
+        <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+          <button className="btn-g" onClick={onClose}>Cancelar</button>
+          <button className="btn-p" onClick={guardar} disabled={!p.referencia.trim()} style={{opacity:p.referencia.trim()?1:.6}}><ICheck/>Guardar pago</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Pestaña CASHEA (administración): Resumen · Cuotas · Ventas · Balance ──
+function CasheaTab({ cashea=[], saveCashea, casheaConfig=DEFAULT_CASHEA_CONFIG, saveCasheaConfig, casheaBalances=[], saveCasheaBalances, inventory=[], saveInv, sales=[], rate, isMobile, profile }) {
+  const [sub, setSub]       = useState("resumen");
+  const [showNew, setShowNew] = useState(false);
+  const [pago, setPago]     = useState(null);   // {ventaId, numero}
+  const [filtro, setFiltro] = useState("todas");
+  const [expand, setExpand] = useState(null);
+  const [mes, setMes]       = useState(today().slice(0,7));
+  const [balFrom, setBalFrom] = useState(weekStart());
+  const [balTo, setBalTo]   = useState(addDays(weekStart(),6));
+  const [portal, setPortal] = useState("");
+  const [cfgOpen, setCfgOpen] = useState(false);
+
+  // Auto-marcar cuotas vencidas (>2 días de gracia) una vez al entrar.
+  useEffect(() => {
+    if (!cashea.length) return;
+    let cambió = false;
+    const upd = cashea.map(c => {
+      const cuotas = (c.cuotas||[]).map(q => { if (cuotaVencida(q, casheaConfig.diasGracia)) { cambió = true; return {...q, estado:"VENCIDA"}; } return q; });
+      return cambió ? {...c, cuotas} : c;
+    });
+    if (cambió) saveCashea(upd);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activas = cashea.filter(c => c.estado!=="CANCELADA");
+  // Guardar una venta nueva: descuenta inventario + persiste + imprime.
+  const onSaveVenta = async (doc, prod) => {
+    if (prod && !prod.isService) { const { newInv } = deductUnit(inventory, prod.id); await saveInv(newInv); }
+    await saveCashea([...cashea, doc]);
+    setShowNew(false);
+    setTimeout(()=>printCashea(doc, rate), 150);
+  };
+  // Actualizar una cuota dentro de una venta.
+  const updCuota = async (ventaId, numero, patch) => {
+    const upd = cashea.map(c => {
+      if (c.id!==ventaId) return c;
+      const cuotas = (c.cuotas||[]).map(q => q.numero===numero ? {...q, ...patch} : q);
+      return {...c, cuotas, estado: casheaEstado({...c, cuotas})};
+    });
+    await saveCashea(upd);
+  };
+  const cancelarVenta = async (c) => {
+    const motivo = prompt("Motivo de la cancelación:");
+    if (motivo===null) return;
+    const cuotas = (c.cuotas||[]).map(q => ["PENDIENTE","VENCIDA"].includes(q.estado) ? {...q, estado:"PENDIENTE"} : q);
+    await saveCashea(cashea.map(x => x.id===c.id ? {...x, estado:"CANCELADA", notas:(x.notas?x.notas+" · ":"")+"CANCELADA: "+motivo, cuotas} : x));
+  };
+
+  // Todas las cuotas por cobrar (aplanadas) con su venta.
+  const cuotasFlat = activas.flatMap(c => (c.cuotas||[]).map(q => ({ ...q, venta:c })));
+  const porCobrar = cuotasFlat.filter(q => ["PENDIENTE","VENCIDA","ASUMIDA_CASHEA"].includes(q.estado));
+  const hoy = today(), en7 = addDays(today(),7);
+  const cuotasFiltradas = porCobrar.filter(q => {
+    if (filtro==="hoy")      return q.vence===hoy;
+    if (filtro==="7dias")    return q.vence>=hoy && q.vence<=en7;
+    if (filtro==="vencidas") return q.estado==="VENCIDA";
+    if (filtro==="asumidas") return q.estado==="ASUMIDA_CASHEA";
+    return true;
+  }).sort((a,b)=>(a.vence||"").localeCompare(b.vence||""));
+
+  // Métricas del período (mes).
+  const ventasMes = activas.filter(c => (c.fecha||"").slice(0,7)===mes);
+  const totalVendido = ventasMes.reduce((s,c)=>s+(c.totalUsd||0),0);
+  const inicialMes   = ventasMes.reduce((s,c)=>s+(c.inicialUsd||0),0);
+  const financiadoMes= ventasMes.reduce((s,c)=>s+(c.financiadoUsd||0),0);
+  const comisionMes  = ventasMes.reduce((s,c)=>s+(c.comisionUsd||0),0);
+  const netoMes      = round2(totalVendido - comisionMes);
+  const porCobrarTot = porCobrar.reduce((s,q)=>s+(q.montoUsd||0),0);
+  const vencidoTot   = porCobrar.filter(q=>q.estado==="VENCIDA").reduce((s,q)=>s+(q.montoUsd||0),0);
+  const asumidoTot   = porCobrar.filter(q=>q.estado==="ASUMIDA_CASHEA").reduce((s,q)=>s+(q.montoUsd||0),0);
+  const hoyTot       = porCobrar.filter(q=>q.vence===hoy).reduce((s,q)=>s+(q.montoUsd||0),0);
+  const contadoMes   = sales.filter(s => (s.date||"").slice(0,7)===mes).reduce((s,v)=>s+(v.total||0),0);
+
+  // Conciliación bancaria: iniciales + cuotas cobradas con banco/referencia en el mes.
+  const movBanco = [
+    ...ventasMes.filter(c=>c.inicialUsd>0).map(c=>({ tipo:"Inicial", orden:c.orden, cliente:c.cliente, fecha:c.fecha, metodo:c.inicialMetodo, monto:c.inicialUsd, ref:"—", banco:"—" })),
+    ...cuotasFlat.filter(q=>q.estado==="PAGADA_CLIENTE" && (q.fechaPago||"").slice(0,7)===mes).map(q=>({ tipo:`Cuota ${q.numero}`, orden:q.venta.orden, cliente:q.venta.cliente, fecha:q.fechaPago, metodo:q.metodo, monto:q.montoUsd, ref:q.referencia||"—", banco:q.banco||"—" })),
+  ].sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||""));
+
+  // Balance semanal.
+  const asumidasSemana = cuotasFlat.filter(q => q.estado==="ASUMIDA_CASHEA" && q.vence>=balFrom && q.vence<=balTo && !q.balanceId);
+  const comisionSemana = activas.filter(c => c.fecha>=balFrom && c.fecha<=balTo).reduce((s,c)=>s+(c.comisionUsd||0),0);
+  const asumidasSemanaTot = asumidasSemana.reduce((s,q)=>s+(q.montoUsd||0),0);
+  const netoSemana = round2(asumidasSemanaTot - comisionSemana);
+  const difPortal = portal!=="" ? round2((Number(portal)||0) - netoSemana) : null;
+  const conciliarBalance = async () => {
+    const bal = { id:uid(), desde:balFrom, hasta:balTo, asumidas:asumidasSemanaTot, comisiones:comisionSemana, neto:netoSemana, aFavor: netoSemana>=0?"OPTICA":"CASHEA", montoPortal:Number(portal)||0, diferencia:difPortal, fecha:today(), estado:"CONCILIADO", cuotasIds:asumidasSemana.map(q=>({ventaId:q.venta.id,numero:q.numero})) };
+    const upd = cashea.map(c => {
+      const ids = bal.cuotasIds.filter(x=>x.ventaId===c.id).map(x=>x.numero);
+      if (!ids.length) return c;
+      const cuotas = (c.cuotas||[]).map(q => ids.includes(q.numero) ? {...q, estado:"LIQUIDADA_BALANCE", balanceId:bal.id} : q);
+      return {...c, cuotas, estado: casheaEstado({...c, cuotas})};
+    });
+    await saveCashea(upd);
+    await saveCasheaBalances([...(casheaBalances||[]), bal]);
+    setPortal("");
+  };
+
+  const field = { background:"#0a1420", border:"1px solid #16303a", borderRadius:8, padding:"8px 10px", color:"#e2e8f4", fontSize:13 };
+  const Tile = ({l,v,sub,c="#2dcfe8"}) => (
+    <div style={{background:"#071418",border:"1px solid #12303a",borderLeft:`3px solid ${c}`,borderRadius:10,padding:"11px 13px"}}>
+      <div style={{fontSize:10,color:"#6f82a0",textTransform:"uppercase",letterSpacing:".06em",marginBottom:3}}>{l}</div>
+      <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:15,fontWeight:700,color:c}}>{v}</div>
+      {sub && <div style={{fontSize:10,color:"#6b8c95",marginTop:2}}>{sub}</div>}
+    </div>
+  );
+  const SUBS = [["resumen","Resumen"],["cuotas","Cuotas por cobrar"],["ventas","Ventas Cashea"],["balance","Balance semanal"]];
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:16}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:10}}>
+        <div>
+          <h1 style={{fontSize:26,fontWeight:800,color:"#fff",letterSpacing:"-.02em"}}>🛒 Cashea</h1>
+          <div style={{color:"#6b8c95",fontSize:13,marginTop:2}}>Ventas a crédito · cuotas · comisiones · balance semanal</div>
+        </div>
+        <button className="btn-p" onClick={()=>setShowNew(true)} style={{background:"linear-gradient(135deg,#0a5a6a,#0e7a8c)"}}>+ Nueva venta Cashea</button>
+      </div>
+
+      {/* Sub-navegación */}
+      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+        {SUBS.map(([id,l])=>(
+          <button key={id} onClick={()=>setSub(id)} style={{background:sub===id?"#0e3a44":"#071418",border:`1px solid ${sub===id?"#2dcfe8":"#12303a"}`,borderRadius:8,padding:"7px 13px",color:sub===id?"#2dcfe8":"#8aa0b8",cursor:"pointer",fontFamily:"'Outfit',sans-serif",fontSize:13,fontWeight:600}}>
+            {l}{id==="cuotas"&&porCobrar.length>0?` (${porCobrar.length})`:""}
+          </button>
+        ))}
+      </div>
+
+      {showNew && (
+        <div className="ov" onClick={e=>{if(e.target===e.currentTarget)setShowNew(false);}} style={{alignItems:"flex-start",overflowY:"auto",padding:"20px 12px"}}>
+          <CasheaSaleForm inventory={inventory} cashea={cashea} rate={rate} casheaConfig={casheaConfig} profile={profile} onSave={onSaveVenta} onClose={()=>setShowNew(false)} isMobile={isMobile}/>
+        </div>
+      )}
+      {pago && (()=>{ const v=cashea.find(c=>c.id===pago.ventaId); const q=v?.cuotas.find(x=>x.numero===pago.numero); return v&&q ? <CasheaPagoModal venta={v} cuota={q} rate={rate} onClose={()=>setPago(null)} onSave={async patch=>{await updCuota(pago.ventaId,pago.numero,patch);setPago(null);}}/> : null; })()}
+
+      {/* ── RESUMEN ── */}
+      {sub==="resumen" && (<>
+        <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+          <span style={{fontSize:12,color:"#6b8c95"}}>Período:</span>
+          <input type="month" style={field} value={mes} onChange={e=>setMes(e.target.value)}/>
+          <button onClick={()=>setCfgOpen(o=>!o)} style={{...field,cursor:"pointer",color:"#8aa0b8"}}>⚙️ Comisión {casheaConfig.comisionPct}%</button>
+        </div>
+        {cfgOpen && (
+          <div className="card" style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end"}}>
+            <div className="field"><label>Comisión %</label><input type="number" step="0.1" style={field} defaultValue={casheaConfig.comisionPct} onBlur={e=>saveCasheaConfig({...casheaConfig,comisionPct:Number(e.target.value)||0})}/></div>
+            <div className="field"><label>Base</label><select style={field} value={casheaConfig.comisionBase} onChange={e=>saveCasheaConfig({...casheaConfig,comisionBase:e.target.value})}><option value="total">Sobre el total</option><option value="financiado">Sobre lo financiado</option></select></div>
+            <div className="field"><label>Días entre cuotas</label><input type="number" style={field} defaultValue={casheaConfig.diasCuota} onBlur={e=>saveCasheaConfig({...casheaConfig,diasCuota:Number(e.target.value)||14})}/></div>
+            <div className="field"><label>Días de gracia</label><input type="number" style={field} defaultValue={casheaConfig.diasGracia} onBlur={e=>saveCasheaConfig({...casheaConfig,diasGracia:Number(e.target.value)||2})}/></div>
+            <div style={{fontSize:11,color:"#6b8c95",flex:1}}>El % también se usa para calcular la comisión de nuevas ventas.</div>
+          </div>
+        )}
+        <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,1fr)":"repeat(4,1fr)",gap:10}}>
+          <Tile l="Ventas Cashea" v={ventasMes.length} sub={`vendido ${fmtUSD(totalVendido)}`} c="#2dcfe8"/>
+          <Tile l="Inicial cobrada" v={fmtUSD(inicialMes)} sub="entró a caja" c="#34d399"/>
+          <Tile l="Financiado" v={fmtUSD(financiadoMes)} sub="a cuotas" c="#fbbf24"/>
+          <Tile l="Comisiones" v={fmtUSD(comisionMes)} sub={`${casheaConfig.comisionPct}% s/ ${casheaConfig.comisionBase}`} c="#f87171"/>
+          <Tile l="Ingreso neto" v={fmtUSD(netoMes)} sub="ventas − comisiones" c="#a78bfa"/>
+          <Tile l="Por cobrar" v={fmtUSD(porCobrarTot)} sub={`hoy ${fmtUSD(hoyTot)}`} c="#60a5fa"/>
+          <Tile l="Vencido" v={fmtUSD(vencidoTot)} sub="pasó la gracia" c="#f87171"/>
+          <Tile l="Asumido Cashea" v={fmtUSD(asumidoTot)} sub="va al balance" c="#60a5fa"/>
+        </div>
+        {/* Cashea vs contado */}
+        <div className="card">
+          <div style={{fontSize:11,fontWeight:600,color:"#6b7e9b",textTransform:"uppercase",letterSpacing:".08em",marginBottom:10}}>Cashea vs. contado — {mes}</div>
+          {(()=>{ const tot=totalVendido+contadoMes; const pc=tot>0?(totalVendido/tot)*100:0; return (
+            <div>
+              <div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:4}}><span style={{color:"#2dcfe8"}}>Cashea {fmtUSD(totalVendido)} · {pc.toFixed(0)}%</span><span style={{color:"#34d399"}}>Contado {fmtUSD(contadoMes)} · {(100-pc).toFixed(0)}%</span></div>
+              <div style={{height:10,background:"#050f12",borderRadius:5,overflow:"hidden",display:"flex"}}>
+                <div style={{width:`${pc}%`,background:"#2dcfe8"}}/><div style={{flex:1,background:"#34d399"}}/>
+              </div>
+            </div>
+          ); })()}
+        </div>
+        {/* Conciliación bancaria */}
+        <div className="card">
+          <div style={{fontSize:11,fontWeight:600,color:"#6b7e9b",textTransform:"uppercase",letterSpacing:".08em",marginBottom:4}}>Conciliación bancaria — {mes}</div>
+          <div style={{fontSize:11,color:"#6b8c95",marginBottom:10}}>Iniciales y cuotas cobradas, para cotejar con tu estado de cuenta.</div>
+          {movBanco.length===0 ? <div style={{color:"#66778d",fontSize:13,textAlign:"center",padding:"14px 0"}}>Sin movimientos este mes</div> : (
+            <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+              <thead><tr style={{color:"#6b7e9b",textAlign:"left"}}><th style={{padding:"4px 6px"}}>Fecha</th><th>Tipo</th><th>Orden</th><th>Método</th><th>Banco</th><th>Ref.</th><th style={{textAlign:"right"}}>Monto</th></tr></thead>
+              <tbody>{movBanco.map((m,i)=>(<tr key={i} style={{borderTop:"1px solid #0e2630",color:"#b0c0d8"}}><td style={{padding:"5px 6px"}}>{m.fecha}</td><td>{m.tipo}</td><td>{m.orden}</td><td>{methodLbl(m.metodo)}</td><td>{m.banco}</td><td>{m.ref}</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:"#34d399"}}>{fmtUSD(m.monto)}</td></tr>))}</tbody>
+            </table></div>
+          )}
+        </div>
+      </>)}
+
+      {/* ── CUOTAS POR COBRAR ── */}
+      {sub==="cuotas" && (<>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+          {[["todas","Todas"],["hoy","Vencen hoy"],["7dias","Próx. 7 días"],["vencidas","Vencidas"],["asumidas","Asumidas Cashea"]].map(([id,l])=>(
+            <button key={id} onClick={()=>setFiltro(id)} style={{background:filtro===id?"#0e3a44":"#071418",border:`1px solid ${filtro===id?"#2dcfe8":"#12303a"}`,borderRadius:8,padding:"6px 11px",color:filtro===id?"#2dcfe8":"#8aa0b8",cursor:"pointer",fontSize:12,fontFamily:"'Outfit',sans-serif"}}>{l}</button>
+          ))}
+        </div>
+        {cuotasFiltradas.length===0 ? <div className="card" style={{textAlign:"center",color:"#66778d",padding:"26px"}}>No hay cuotas en este filtro</div> : (
+          <div style={{display:"flex",flexDirection:"column",gap:8}}>
+            {cuotasFiltradas.map(q=>{ const est=CUOTA_EST[q.estado]||CUOTA_EST.PENDIENTE; return (
+              <div key={q.venta.id+"-"+q.numero} className="card" style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",borderLeft:`3px solid ${est.color}`}}>
+                <div style={{minWidth:180}}>
+                  <div style={{fontSize:14,fontWeight:700,color:"#fff"}}>{q.venta.cliente} <span style={{fontSize:11,color:"#6b8c95"}}>· orden {q.venta.orden}</span></div>
+                  <div style={{fontSize:12,color:"#8aa0b8"}}>Cuota {q.numero}/{q.venta.numCuotas} · vence {q.vence} · <span style={{color:est.color}}>{est.lbl}</span></div>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                  <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:15,fontWeight:700,color:"#60a5fa"}}>{fmtUSD(q.montoUsd)}</div>
+                  <button className="btn-p" style={{fontSize:12,padding:"7px 11px"}} onClick={()=>setPago({ventaId:q.venta.id,numero:q.numero})}>💵 Registrar pago</button>
+                  {q.estado!=="ASUMIDA_CASHEA" && <button className="btn-g" style={{fontSize:12,padding:"7px 11px"}} onClick={()=>updCuota(q.venta.id,q.numero,{estado:"ASUMIDA_CASHEA"})}>Asumida Cashea</button>}
+                </div>
+              </div>
+            ); })}
+          </div>
+        )}
+      </>)}
+
+      {/* ── VENTAS CASHEA ── */}
+      {sub==="ventas" && (
+        cashea.length===0 ? <div className="card" style={{textAlign:"center",color:"#66778d",padding:"26px"}}>Aún no hay ventas Cashea</div> : (
+          <div style={{display:"flex",flexDirection:"column",gap:8}}>
+            {[...cashea].sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"")).map(c=>{ const est=casheaEstado(c); const saldo=casheaSaldo(c); const abierto=expand===c.id; return (
+              <div key={c.id} className="card" style={{borderLeft:`3px solid ${est==="CANCELADA"?"#f87171":est==="COMPLETADA"?"#34d399":"#2dcfe8"}`}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",cursor:"pointer"}} onClick={()=>setExpand(abierto?null:c.id)}>
+                  <div>
+                    <div style={{fontSize:14,fontWeight:700,color:"#fff"}}>{c.cliente} <span style={{fontSize:11,color:"#6b8c95"}}>· orden {c.orden} · {c.fecha}</span></div>
+                    <div style={{fontSize:12,color:"#8aa0b8"}}>Total {fmtUSD(c.totalUsd)} · inicial {fmtUSD(c.inicialUsd)} · saldo {fmtUSD(saldo)} · <span style={{color:est==="COMPLETADA"?"#34d399":est==="CANCELADA"?"#f87171":"#2dcfe8"}}>{est}</span>{!c.confirmed&&<span style={{color:"#fbbf24"}}> · por confirmar</span>}</div>
+                  </div>
+                  <span style={{color:"#6b8c95"}}>{abierto?"▲":"▼"}</span>
+                </div>
+                {abierto && (
+                  <div style={{marginTop:10,borderTop:"1px solid #0e2630",paddingTop:10}}>
+                    <div style={{fontSize:12,color:"#8aa0b8",marginBottom:6}}>Cédula {c.cedula||"—"} · línea {c.linea} · comisión {fmtUSD(c.comisionUsd)} · financiado {fmtUSD(c.financiadoUsd)}</div>
+                    <div style={{display:"flex",flexDirection:"column",gap:3,marginBottom:10}}>
+                      {(c.cuotas||[]).map(q=>{ const e=CUOTA_EST[q.estado]||CUOTA_EST.PENDIENTE; return (
+                        <div key={q.numero} style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#b0c0d8"}}>
+                          <span>Cuota {q.numero} · vence {q.vence}{q.fechaPago?` · pagada ${q.fechaPago}`:""}</span>
+                          <span style={{fontFamily:"'JetBrains Mono',monospace"}}>{fmtUSD(q.montoUsd)} · <span style={{color:e.color}}>{e.lbl}</span></span>
+                        </div>
+                      ); })}
+                    </div>
+                    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                      <button className="btn-g" style={{fontSize:12,padding:"7px 11px"}} onClick={()=>printCashea(c,rate)}>🖨️ Reimprimir</button>
+                      {c.estado!=="CANCELADA" && <button className="btn-g" style={{fontSize:12,padding:"7px 11px",color:"#f87171",borderColor:"#4a2020"}} onClick={()=>cancelarVenta(c)}>Cancelar venta</button>}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ); })}
+          </div>
+        )
+      )}
+
+      {/* ── BALANCE SEMANAL ── */}
+      {sub==="balance" && (<>
+        <div className="card" style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div style={{fontSize:11,fontWeight:600,color:"#6b7e9b",textTransform:"uppercase",letterSpacing:".08em"}}>Liquidación semanal con Cashea</div>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end"}}>
+            <div className="field"><label>Desde</label><input type="date" style={field} value={balFrom} onChange={e=>setBalFrom(e.target.value)}/></div>
+            <div className="field"><label>Hasta</label><input type="date" style={field} value={balTo} onChange={e=>setBalTo(e.target.value)}/></div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,1fr)":"repeat(4,1fr)",gap:10}}>
+            <Tile l="Cuotas asumidas" v={fmtUSD(asumidasSemanaTot)} sub={`${asumidasSemana.length} cuota(s)`} c="#60a5fa"/>
+            <Tile l="Comisiones" v={fmtUSD(comisionSemana)} sub="de ventas de la semana" c="#f87171"/>
+            <Tile l="Neto" v={fmtUSD(netoSemana)} sub={netoSemana>=0?"a favor de la óptica":"a favor de Cashea"} c="#a78bfa"/>
+            <Tile l="A favor de" v={netoSemana>=0?"ÓPTICA":"CASHEA"} c="#34d399"/>
+          </div>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end"}}>
+            <div className="field"><label>Monto según portal Cashea</label><input type="number" step="0.01" style={field} value={portal} onChange={e=>setPortal(e.target.value)} placeholder="0.00"/></div>
+            {difPortal!==null && <div style={{fontSize:13,color:Math.abs(difPortal)<0.01?"#34d399":"#f87171",fontWeight:600}}>Diferencia: {fmtUSD(difPortal)} {Math.abs(difPortal)<0.01?"✓":"⚠️"}</div>}
+          </div>
+          <div>
+            <button className="btn-p" onClick={conciliarBalance} disabled={asumidasSemana.length===0&&comisionSemana===0} style={{opacity:(asumidasSemana.length===0&&comisionSemana===0)?.6:1}}><ICheck/>Conciliar y liquidar</button>
+          </div>
+        </div>
+        {casheaBalances.length>0 && (
+          <div className="card">
+            <div style={{fontSize:11,fontWeight:600,color:"#6b7e9b",textTransform:"uppercase",letterSpacing:".08em",marginBottom:10}}>Balances conciliados</div>
+            <div style={{display:"flex",flexDirection:"column",gap:6}}>
+              {[...casheaBalances].reverse().map(b=>(
+                <div key={b.id} style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#b0c0d8",borderTop:"1px solid #0e2630",paddingTop:6}}>
+                  <span>{b.desde} → {b.hasta} · asumidas {fmtUSD(b.asumidas)} · comis. {fmtUSD(b.comisiones)}</span>
+                  <span style={{fontFamily:"'JetBrains Mono',monospace",color:b.aFavor==="OPTICA"?"#34d399":"#f87171"}}>{fmtUSD(b.neto)} · {b.aFavor}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </>)}
     </div>
   );
 }
@@ -3175,12 +3753,12 @@ function StatsTab({ sales, orders=[], expenses=[], rate, profile, isMobile, fixe
   );
 }
 
-function DashTab({todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos=0,weekAbonos=0,todayApartProf=0,weekApartProf=0,totalInvested,totalRetail,inventory,byDate,sortedDates,lowStock,setDD,rate,storeFilter,storeProfiles,isMobile,deltas,orders=[],fixedExpenses=[],expenses=[],saveOrders,saveInv,sales=[],saveSal,profile}) {
+function DashTab({todayRev,todayProf,todayItems,weekRev,weekProf,todayAbonos=0,weekAbonos=0,todayApartProf=0,weekApartProf=0,totalInvested,totalRetail,inventory,byDate,sortedDates,lowStock,setDD,rate,storeFilter,storeProfiles,isMobile,deltas,orders=[],cashea=[],fixedExpenses=[],expenses=[],saveOrders,saveInv,sales=[],saveSal,profile}) {
   const last7=sortedDates.slice(0,7).reverse();
   const pendientes = orders.filter(o=>o.status!=="entregado" && orderBalance(o)>0);
   const porPagar    = pendientes.reduce((s,o)=>s+orderBalance(o),0);
   // Ventas de HOY por método de pago (ventas directas + abonos de apartados)
-  const hoyFlow = moneyIn(sales, orders, today(), today());
+  const hoyFlow = moneyIn(sales, orders, today(), today(), cashea);
   const hoyMetodos = Object.entries(hoyFlow.byMethod).sort((a,b)=>b[1].usd-a[1].usd);
 
   // Gastos fijos del mes: total esperado, pagado y lo que falta (igual que en Finanzas)
@@ -3987,7 +4565,7 @@ function DistributorsModal({ distributors=[], saveDistributors, onClose }) {
 }
 
 // ── Caja Tab ─────────────────────────────────────────────────────────────────
-function CajaTab({ sales, deposits, saveDeposits, rate, payments, orders = [] }) {
+function CajaTab({ sales, deposits, saveDeposits, rate, payments, orders = [], cashea = [] }) {
   const [showDeposit, setShowDeposit] = useState(false);
   const [depAmount,   setDepAmount]   = useState("");
   const [depNote,     setDepNote]     = useState("");
@@ -4007,7 +4585,7 @@ function CajaTab({ sales, deposits, saveDeposits, rate, payments, orders = [] })
 
   // Entradas de dinero del periodo: ventas directas + abonos de apartados
   const from = inPeriod==="hoy" ? today() : inPeriod==="semana" ? weekStart() : today().slice(0,7)+"-01";
-  const flow = moneyIn(sales, orders, from, today());
+  const flow = moneyIn(sales, orders, from, today(), cashea);
   const porCobrar = orders.filter(o=>o.status!=="entregado").reduce((s,o)=>s+orderBalance(o),0);
 
   const [depSaving, setDepSaving] = useState(false);
@@ -5046,7 +5624,7 @@ function CostosModal({ orders, saveOrders, onClose }) {
 }
 
 // ── Cierre de caja mensual: resumen + HTML descargable + registro ────────────
-function CierreTab({ sales, expenses, orders, rate, dynProfiles, profile }) {
+function CierreTab({ sales, expenses, orders, rate, dynProfiles, profile, cashea = [] }) {
   const [month, setMonth]   = useState(today().slice(0,7));
   const [saved, setSaved]   = useState(false);
   const [showHTML, setShowHTML] = useState(false); // visor del cierre dentro de la app
@@ -5071,7 +5649,7 @@ function CierreTab({ sales, expenses, orders, rate, dynProfiles, profile }) {
                            .sort((a,b)=>orderBalance(b)-orderBalance(a));
   const porCobrar  = deudores.reduce((s,o)=>s+orderBalance(o),0);
 
-  const flow = moneyIn(sales, orders, month+"-01", month+"-31");
+  const flow = moneyIn(sales, orders, month+"-01", month+"-31", cashea);
 
   const mExpenses  = expenses.filter(e => (e.month || e.date?.slice(0,7)) === month);
   const gastosTotal= mExpenses.reduce((s,e)=>s+e.amount,0);
