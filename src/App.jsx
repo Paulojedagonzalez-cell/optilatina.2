@@ -633,6 +633,40 @@ const LogoDist = ({s=26}) => <img src={`data:image/jpeg;base64,${LOGO_B64}`} alt
 const LOGO2_B64 = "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";
 const Logo2 = ({s=44}) => <img src={`data:image/jpeg;base64,${LOGO2_B64}`} style={{width:s,height:s,borderRadius:s*.15,objectFit:"cover"}}/>;
 
+// ── Avisos no bloqueantes (toasts) — reemplazan los alert() nativos ──────────
+// toast(msg, "error"|"ok"|"info") muestra una tarjeta abajo que se va sola.
+// Si el <Toaster/> no está montado, cae de respaldo al alert nativo.
+let _toast = null;
+const toast = (msg, type="info") => {
+  if (_toast) _toast(msg, type);
+  else { try { window.alert(msg); } catch {} }
+};
+export function Toaster() {
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    _toast = (msg, type) => {
+      const id = uid();
+      setItems(a => [...a, { id, msg, type }]);
+      setTimeout(() => setItems(a => a.filter(x => x.id !== id)), type === "error" ? 5000 : 3000);
+    };
+    return () => { _toast = null; };
+  }, []);
+  if (!items.length) return null;
+  const col = t => t === "error" ? {bg:"#2a1008",bd:"#6a2a10",fg:"#fca5a5",ic:"⚠️"}
+              : t === "ok"    ? {bg:"#07251a",bd:"#14503a",fg:"#6ee7b7",ic:"✓"}
+              :                 {bg:"#071822",bd:"#12405a",fg:"#8fd3e8",ic:"ℹ️"};
+  return (
+    <div style={{position:"fixed",left:0,right:0,bottom:"calc(env(safe-area-inset-bottom,0px) + 18px)",zIndex:5000,display:"flex",flexDirection:"column",alignItems:"center",gap:8,padding:"0 14px",pointerEvents:"none"}}>
+      {items.map(t => { const c = col(t.type); return (
+        <div key={t.id} onClick={()=>setItems(a=>a.filter(x=>x.id!==t.id))}
+          style={{pointerEvents:"auto",cursor:"pointer",maxWidth:460,background:c.bg,border:`1px solid ${c.bd}`,color:c.fg,borderRadius:12,padding:"12px 16px",fontFamily:"'Outfit',sans-serif",fontSize:13.5,lineHeight:1.45,boxShadow:"0 8px 30px rgba(0,0,0,.45)",display:"flex",gap:9,alignItems:"flex-start"}}>
+          <span style={{fontSize:15,flexShrink:0}}>{c.ic}</span><span>{t.msg}</span>
+        </div>
+      ); })}
+    </div>
+  );
+}
+
 const PAY_METHODS = [
   {id:"efectivo",      label:"Efectivo",       icon:"💵"},
   {id:"usdt",          label:"USDT",           icon:"🔐"},
@@ -1442,7 +1476,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
       setTimeout(() => { setSuccess(null); setSaleDraft(null); setSaleErr(""); }, 3200);
     } catch (e) {
       console.error("Error registrando:", e);
-      alert("No se pudo registrar. Revisa tu conexión e intenta de nuevo.");
+      toast("No se pudo registrar. Revisa tu conexión e intenta de nuevo.", "error");
     } finally {
       setSubmitting(false);
     }
@@ -1462,7 +1496,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
       setTimeout(()=>{ setGastoOk(false); setShowGasto(false); }, 1400);
     } catch (e) {
       console.error("Error registrando gasto:", e);
-      alert("No se pudo registrar el gasto. Revisa tu conexión e intenta de nuevo.");
+      toast("No se pudo registrar el gasto. Revisa tu conexión e intenta de nuevo.", "error");
     } finally {
       setGastoBusy(false);
     }
@@ -2225,7 +2259,7 @@ function printCashea(c, rate) {
   <table><thead><tr><th>Cuota</th><th>Vence</th><th style="text-align:right">Monto</th></tr></thead><tbody>${filas}</tbody></table>
   <p class="muted" style="margin-top:10px">El cliente paga las cuotas a las cuentas de la óptica y las reporta en su app de Cashea. Tasa BCV del día del pago para montos en Bs.</p>
   </body></html>`;
-  try { const w = window.open("", "_blank"); if (w) { w.document.write(html); w.document.close(); } else alert("Permite las ventanas emergentes para imprimir el recibo."); } catch { alert("No se pudo abrir el recibo."); }
+  try { const w = window.open("", "_blank"); if (w) { w.document.write(html); w.document.close(); } else toast("Permite las ventanas emergentes para imprimir el recibo.", "info"); } catch { toast("No se pudo abrir el recibo.", "error"); }
 }
 
 // ── Formulario de nueva venta Cashea (lo usa el empleado y la administración) ──
@@ -2788,7 +2822,7 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
     if (!saveDynProfiles) return;
     const pct = Math.max(0, Math.min(100, Number(val)||0));
     try { await saveDynProfiles(dynProfiles.map(p=>p.id===wid?{...p,commissionPct:pct}:p)); }
-    catch (e) { console.error("Error guardando comisión:", e); alert("No se pudo guardar el %. Revisa tu conexión."); }
+    catch (e) { console.error("Error guardando comisión:", e); toast("No se pudo guardar el %. Revisa tu conexión.", "error"); }
   };
 
   const allMonths = [...new Set([
@@ -2853,7 +2887,7 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
   const delExp = async e => {
     if (!confirm(`¿Eliminar el gasto de ${recTitle(e)} (${fmtUSD(e.amount)})?`)) return;
     try { await saveExpenses(expenses.filter(x=>x.id!==e.id)); }
-    catch (err) { console.error("Error eliminando gasto:", err); alert("No se pudo eliminar. Revisa tu conexión."); }
+    catch (err) { console.error("Error eliminando gasto:", err); toast("No se pudo eliminar. Revisa tu conexión.", "error"); }
   };
   // Revertir un gasto fijo marcado por error: quita TODOS sus pagos del mes.
   const revertFix = async f => {
@@ -2863,7 +2897,7 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
     if (!confirm(`¿Quitar el pago de ${f.title} (${fmtUSD(total)}) de ${viewMonth}? Volverá a quedar como PENDIENTE.`)) return;
     const ids = new Set(recs.map(r=>r.id));
     try { await saveExpenses(expenses.filter(e=>!ids.has(e.id))); }
-    catch (err) { console.error("Error revirtiendo gasto:", err); alert("No se pudo quitar. Revisa tu conexión."); }
+    catch (err) { console.error("Error revirtiendo gasto:", err); toast("No se pudo quitar. Revisa tu conexión.", "error"); }
   };
   // Marcar un gasto fijo como pagado en un toque, con su meta o lo último pagado.
   const quickPay = async f => {
@@ -2873,7 +2907,7 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
     const d = defDate();
     const rec = {id:uid(), type:"fijo", cat:f.id, title:f.title, amount:+suggested, month:d.slice(0,7), date:d, note:""};
     try { await saveExpenses([...expenses, rec]); setExpSaved(true); setTimeout(()=>setExpSaved(false), 2500); }
-    catch (err) { console.error("Error marcando pagado:", err); alert("No se pudo marcar como pagado. Revisa tu conexión."); }
+    catch (err) { console.error("Error marcando pagado:", err); toast("No se pudo marcar como pagado. Revisa tu conexión.", "error"); }
     finally { setMarkingCat(null); }
   };
 
@@ -2889,7 +2923,7 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
     if (!showFixEditor) { setShowFixEditor(true); return; }
     if (fixDraft && saveFixedExpenses) {
       try { await saveFixedExpenses(fixDraft.filter(f=>f.title?.trim())); }
-      catch (err) { console.error(err); alert("No se pudo guardar la lista. Revisa tu conexión."); return; }
+      catch (err) { console.error(err); toast("No se pudo guardar la lista. Revisa tu conexión.", "error"); return; }
     }
     setFixDraft(null); setShowFixEditor(false);
   };
@@ -4616,7 +4650,7 @@ function CajaTab({ sales, deposits, saveDeposits, rate, payments, orders = [], c
       setShowDeposit(false); setDepAmount(""); setDepNote(""); setDepDate(today());
     } catch (e) {
       console.error("Error registrando depósito:", e);
-      alert("No se pudo registrar el depósito. Revisa tu conexión e intenta de nuevo.");
+      toast("No se pudo registrar el depósito. Revisa tu conexión e intenta de nuevo.", "error");
     } finally {
       setDepSaving(false);
     }
@@ -6451,8 +6485,8 @@ function HistTab({byDate,sortedDates,setDD,sales=[],clearSales,isOwner=false,ord
     if (!n) return;
     const c = window.prompt(`Vas a BORRAR ${n} venta(s) del historial. Esto NO se puede deshacer, y no afecta tu inventario ni tus compras.\n\nEscribe BORRAR para confirmar:`);
     if (!c || c.trim().toUpperCase() !== "BORRAR") return;
-    try { await clearSales(); window.alert("Listo — el historial de ventas quedó vacío."); }
-    catch { window.alert("No se pudo borrar. Revisa tu conexión e intenta de nuevo."); }
+    try { await clearSales(); toast("Listo — el historial de ventas quedó vacío.", "ok"); }
+    catch { toast("No se pudo borrar. Revisa tu conexión e intenta de nuevo.", "error"); }
   };
   return (
     <div style={{display:"flex",flexDirection:"column",gap:16}}>
