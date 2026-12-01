@@ -202,10 +202,13 @@ export default function App() {
     const t = setTimeout(() => {
       try {
         localStorage.setItem("ol_backup", JSON.stringify({
+          // Al inventario (muchas fotos) SÍ se le quitan las fotos para no congelar
+          // el hilo; a los perfiles (pocos) se les CONSERVA la foto, así al abrir la
+          // app ya aparecen con su foto y nunca hay una ventana donde se borre.
           inventory: inventory.map(({photo, ...rest}) => rest),
           sales, deposits, expenses, investments, orders, cashea,
           rate, payments, profilesData, fixedExpenses, casheaConfig, casheaBalances,
-          dynProfiles: dynProfiles.map(({photo, storeLogo, ...rest}) => rest),
+          dynProfiles,
         }));
       } catch {}
     }, 1500);
