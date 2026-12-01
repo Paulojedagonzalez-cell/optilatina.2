@@ -717,6 +717,8 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
   const [showApart,  setShowApart] = useState(false);
   const [showCashea, setShowCashea]= useState(false);
   const [showGasto,  setShowGasto] = useState(false);
+  const [showBuscar, setShowBuscar]= useState(false);
+  const [buscar,     setBuscar]    = useState("");
   const [gasto,      setGasto]     = useState({title:"", amount:"", date:today(), note:""});
   const [gastoBusy,  setGastoBusy] = useState(false);
   const [gastoOk,    setGastoOk]   = useState(false);
@@ -900,6 +902,42 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
         </div>
       )}
 
+      {/* Buscar mercancía (monturas, cristales…) — para ver si hay y a qué precio */}
+      {showBuscar && (
+        <div style={{position:"fixed",inset:0,background:"#040d10",zIndex:200,overflow:"auto",padding:"calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 16px)"}}>
+          <div style={{maxWidth:640,margin:"0 auto"}}>
+            <button className="btn-g" onClick={()=>setShowBuscar(false)} style={{marginBottom:14,padding:"11px 18px",fontSize:14}}>← Volver a facturas</button>
+            <div style={{fontSize:22,fontWeight:800,color:"#fff",marginBottom:4}}>🔍 Buscar mercancía</div>
+            <div style={{fontSize:13,color:"#7aa9b8",marginBottom:14}}>Monturas, cristales y demás — para saber si hay y a qué precio.</div>
+            <input autoFocus value={buscar} onChange={e=>setBuscar(e.target.value)} placeholder="Escribe el nombre, tipo o categoría…"
+              style={{width:"100%",background:"#0a1420",border:"1px solid #16303a",borderRadius:12,padding:"13px 16px",color:"#fff",fontSize:15,marginBottom:14,boxSizing:"border-box"}}/>
+            {(() => {
+              const q = normText(buscar);
+              const items = (inventory||[]).filter(p => !q || normText(`${p.name||""} ${p.cat||""} ${p.description||""}`).includes(q));
+              if (!buscar.trim()) return <div style={{color:"#66778d",fontSize:13,textAlign:"center",padding:"30px 0"}}>Escribe para buscar en el inventario.</div>;
+              if (items.length===0) return <div style={{color:"#66778d",fontSize:13,textAlign:"center",padding:"30px 0"}}>No se encontró "{buscar}".</div>;
+              return (
+                <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                  {items.slice(0,40).map(p=>{ const st=getStock(p); const sin=!p.isService && st<=0; return (
+                    <div key={p.id} style={{background:"#071418",border:`1px solid ${sin?"#4a2020":"#12303a"}`,borderRadius:10,padding:"11px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+                      <div style={{minWidth:150,flex:1}}>
+                        <div style={{fontSize:14,fontWeight:700,color:"#e2e8f4"}}>{p.name}</div>
+                        <div style={{fontSize:11.5,color:"#8aa0b8"}}>{p.cat||"—"}{p.description?` · ${p.description}`:""}</div>
+                      </div>
+                      <div style={{textAlign:"right"}}>
+                        <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:15,fontWeight:700,color:"#34d399"}}>{Number(p.price)>0?fmtUSD(p.price):"sin precio"}</div>
+                        <div style={{fontSize:11.5,fontWeight:600,color:sin?"#f87171":st<=3?"#fbbf24":"#6b8c95"}}>{p.isService?"servicio":sin?"AGOTADO":`${st} en stock`}</div>
+                      </div>
+                    </div>
+                  ); })}
+                  {items.length>40 && <div style={{fontSize:12,color:"#6b8c95",textAlign:"center",marginTop:4}}>…y {items.length-40} más. Afina la búsqueda.</div>}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* Venta con Cashea (compra a crédito) */}
       {showCashea && (
         <div style={{position:"fixed",inset:0,background:"#040d10",zIndex:200,overflow:"auto",padding:"calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 16px)"}}>
@@ -978,6 +1016,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
             </div>
           </div>
           <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",justifyContent:"flex-end"}}>
+            <button className="btn-p" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,background:"linear-gradient(135deg,#0a4a5a,#0e6a7c)"}} onClick={()=>{setBuscar("");setShowBuscar(true);}}>🔍{isMobile?"":" Buscar"}</button>
             <button className="btn-p" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,background:"linear-gradient(135deg,#7a5a0a,#b8860b)"}} onClick={()=>setShowApart(true)}>🧾{isMobile?"":" Apartados"}{pendientes.length>0&&<span style={{background:"#2a1e08",borderRadius:10,padding:"0 6px",fontSize:10}}>{pendientes.length}</span>}</button>
             <button className="btn-p" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,background:"linear-gradient(135deg,#0a5a6a,#0e7a8c)"}} onClick={()=>setShowCashea(true)}>🛍️{isMobile?"":" Cashea"}</button>
             <button className="btn-p" style={{fontSize:11,padding:"6px 10px",display:"flex",alignItems:"center",gap:4,background:"linear-gradient(135deg,#5a2a0a,#8a3a10)"}} onClick={()=>{setGasto({title:"",amount:"",date:today(),note:""});setGastoOk(false);setShowGasto(true);}}>🛒{isMobile?"":" Gasto"}</button>
@@ -1515,7 +1554,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
         {tab==="cashea"   && <CasheaTab {...{cashea,saveCashea,casheaConfig,saveCasheaConfig,casheaBalances,saveCasheaBalances,inventory,saveInv,sales,rate,isMobile,profile}} />}
         {tab==="caja"     && <CajaTab    {...{sales:filteredSales,deposits,saveDeposits,rate,payments,isMobile,orders,cashea}} />}
         {tab==="cierre"   && <CierreTab {...{sales,expenses,orders,rate,dynProfiles,profile,cashea}} />}
-        {tab==="inv"      && <InvTab     {...{inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,isMobile,distributors,saveDistributors,canEdit:canEditInventory(profile)}} />}
+        {tab==="inv"      && <InvTab     {...{inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,isMobile,distributors,saveDistributors,canEdit:canEditInventory(profile),verDistrib:!isAccountant(profile)}} />}
         {tab==="analisis" && <AnalisisTab {...{inventory,sales:filteredSales,orders,purchases,rate,isMobile,expenses,fixedExpenses,profile}} />}
         {tab==="compras"  && <ComprasTab {...{purchases,savePurchases,rate,isMobile}} />}
         {tab==="history"  && <HistTab    {...{byDate,sortedDates,setDD,storeFilter,sales,clearSales,isOwner:profile.id==="owner",orders,rate}} />}
@@ -3618,7 +3657,7 @@ function WeekTab({byDate,sortedDates,weekRev,weekProf,ws,setDD,rate,dynProfiles}
 }
 
 // ── Inv Tab ───────────────────────────────────────────────────────────────────
-function InvTab({inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,distributors=[],saveDistributors,canEdit=true}) {
+function InvTab({inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,distributors=[],saveDistributors,canEdit=true,verDistrib=true}) {
   const [filter,setFilter]=useState("Todos");
   const [search,setSearch]=useState("");
   const [copied,setCopied]=useState(false);
@@ -3675,14 +3714,14 @@ function InvTab({inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,di
           {!canEdit && <span style={{fontSize:11,color:"#6b8c95"}}>👁️ Solo lectura</span>}
           {canEdit && <button className="btn-g" onClick={()=>setShowConteo(true)} style={{background:"#1e1608",borderColor:"#4a3510",color:"#fbbf24"}}>📋 Conteo físico</button>}
           {canEdit && <button className="btn-g" onClick={()=>setShowBulk(true)} style={{background:"#0a2018",borderColor:"#14402a",color:"#34d399"}}>💲 Precios de venta</button>}
-          {canEdit && <button className="btn-g" onClick={()=>setShowDist(true)} style={{background:"#0a1830",borderColor:"#1a2a4a",color:"#7aa0e0"}}>🏢 Distribuidores</button>}
+          {canEdit && verDistrib && <button className="btn-g" onClick={()=>setShowDist(true)} style={{background:"#0a1830",borderColor:"#1a2a4a",color:"#7aa0e0"}}>🏢 Distribuidores</button>}
           {canEdit && <button className="btn-g" onClick={()=>setInvModal("scan")} style={{background:"linear-gradient(135deg,#3a2c08,#6b5010)",borderColor:"#4a3510",color:"#fbbf24"}}>📸 Escanear recibo</button>}
           {canEdit && <button className="btn-p" onClick={()=>setInvModal("new")}><IPlus/>Agregar</button>}
         </div>
       </div>
 
-      {/* Reposicion automatica */}
-      {porAgotarse.length>0 && (
+      {/* Reposicion automatica — contactos de distribuidores: NO para la contadora */}
+      {verDistrib && porAgotarse.length>0 && (
         <div className="card" style={{borderColor:"#4a3510"}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8,marginBottom:10}}>
             <div style={{fontSize:13,fontWeight:700,color:"#fbbf24"}}>⚠️ Por agotarse — {porAgotarse.length} producto(s) necesitan reposición</div>
