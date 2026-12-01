@@ -5630,6 +5630,12 @@ function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, is
   const cobrado  = cobradoVentas + abonos;
   const porCobrar= orders.filter(o=>o.status!=="entregado").reduce((s,o)=>s+orderBalance(o),0);
   const gananciaReal = sales.reduce((s,v)=>s+(v.profit||0),0);
+  // Al gerente (José) no se le muestra el MONTO de ganancia, solo el %.
+  const esGerente     = isManager(profile);
+  const ventasRealTot = sales.reduce((s,v)=>s+(v.total||0),0);
+  const margenReal    = ventasRealTot>0 ? Math.round(gananciaReal/ventasRealTot*100) : 0;
+  const markupInv     = invertido>0 ? Math.round(potencial/invertido*100) : 0;   // % sobre lo invertido
+  const margenVenta   = valorVenta>0 ? Math.round(potencial/valorVenta*100) : 0;  // margen sobre la venta
   const invertidoCompras = purchases.reduce((s,p)=>s+(p.totalInvested||0),0);
 
   const Card = ({l,v,sub,c}) => (
@@ -5650,15 +5656,15 @@ function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, is
       {/* Resumen general */}
       <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,1fr)":"repeat(4,1fr)",gap:11}}>
         <Card l="Invertido en stock" v={fmtUSD(invertido)} sub={`${unidades} unidad(es)`} c="#60a5fa"/>
-        <Card l="Si vendes todo" v={fmtUSD(valorVenta)} sub="valor de venta" c="#34d399"/>
-        <Card l="Ganancia potencial" v={fmtUSD(potencial)} sub="venta − invertido" c={potencial>=0?"#a78bfa":"#f87171"}/>
+        <Card l="Si vendes todo" v={esGerente ? (invertido>0?`+${markupInv}%`:"—") : fmtUSD(valorVenta)} sub={esGerente ? "sobre lo invertido" : "valor de venta"} c="#34d399"/>
+        <Card l="Ganancia potencial" v={esGerente ? (valorVenta>0?`${margenVenta}%`:"—") : fmtUSD(potencial)} sub={esGerente ? "margen sobre la venta" : "venta − invertido"} c={potencial>=0?"#a78bfa":"#f87171"}/>
         <Card l="Margen promedio" v={margenProm!==null?`${margenProm.toFixed(1)}%`:"—"} sub={margenProm!==null?`de cada $100 quedan ${fmtUSD(margenProm)}`:"falta poner precios"} c="#fbbf24"/>
       </div>
 
       <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,1fr)":"repeat(4,1fr)",gap:11}}>
         <Card l="Cobrado" v={fmtUSD(cobrado)} sub="ventas + abonos" c="#2dcfe8"/>
         <Card l="Por cobrar" v={fmtUSD(porCobrar)} sub="apartados pendientes" c="#fbbf24"/>
-        <Card l="Ganancia registrada" v={fmtUSD(gananciaReal)} sub={sales.length?`${sales.length} venta(s)`:"sin ventas cerradas"} c="#34d399"/>
+        <Card l="Ganancia registrada" v={esGerente ? `${margenReal}%` : fmtUSD(gananciaReal)} sub={esGerente ? "margen de ventas cerradas" : (sales.length?`${sales.length} venta(s)`:"sin ventas cerradas")} c="#34d399"/>
         <Card l="Compras a distribuidor" v={fmtUSD(invertidoCompras)} sub={`${purchases.length} recibo(s)`} c="#60a5fa"/>
       </div>
 
@@ -5682,7 +5688,7 @@ function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, is
                   <div key={p.id}>
                     <div style={{display:"flex",justifyContent:"space-between",fontSize:11.5,marginBottom:3,gap:8}}>
                       <span style={{color:"#b0c0d8",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.name}</span>
-                      <span style={{fontFamily:"'JetBrains Mono',monospace",color:col,whiteSpace:"nowrap"}}>{m.toFixed(0)}% · gana {fmtUSD(gan)}</span>
+                      <span style={{fontFamily:"'JetBrains Mono',monospace",color:col,whiteSpace:"nowrap"}}>{m.toFixed(0)}%{esGerente ? "" : ` · gana ${fmtUSD(gan)}`}</span>
                     </div>
                     <div style={{height:9,background:"#050f12",borderRadius:5,overflow:"hidden",border:"1px solid #0a2028"}}>
                       <div style={{width:`${Math.max(2,Math.min(100,m))}%`,height:"100%",background:`linear-gradient(90deg,${col}66,${col})`,borderRadius:5}}/>
@@ -5729,7 +5735,7 @@ function AnalisisTab({ inventory=[], sales=[], orders=[], purchases=[], rate, is
                 <div key={p.name} style={{marginBottom:10}}>
                   <div style={{display:"flex",justifyContent:"space-between",fontSize:11.5,marginBottom:3,gap:8}}>
                     <span style={{color:"#b0c0d8",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.name}</span>
-                    <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#34d399",whiteSpace:"nowrap"}}>{fmtUSD(p.profit)}</span>
+                    <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#34d399",whiteSpace:"nowrap"}}>{esGerente ? `${p.total>0?Math.round(p.profit/p.total*100):0}%` : fmtUSD(p.profit)}</span>
                   </div>
                   <div style={{height:8,background:"#050f12",borderRadius:4,overflow:"hidden"}}>
                     <div style={{width:`${Math.max(2,(p.profit/max)*100)}%`,height:"100%",background:"linear-gradient(90deg,#0d7a50,#34d399)",borderRadius:4}}/>
