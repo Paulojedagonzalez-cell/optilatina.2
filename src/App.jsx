@@ -397,6 +397,14 @@ export default function App() {
     try { localStorage.removeItem("ol_session"); } catch {}
   };
 
+  // Link de invitación (?inv=TOKEN): lleva directo a crear la contraseña, sin
+  // teclear clave temporal. Tiene prioridad sobre el login.
+  const inviteTok = (() => { try { return new URLSearchParams(window.location.search).get("inv"); } catch { return null; } })();
+  if (inviteTok) {
+    const invP = dynProfiles.find(x => x.inviteToken === inviteTok);
+    if (invP) { setDbReadOnly(false); return <SetPasswordScreen profile={invP} dynProfiles={dynProfiles} saveDynProfiles={saveDynProfiles} onLogout={handleLogout}
+      onDone={id => { try { window.history.replaceState({}, "", window.location.pathname); } catch {} handleLogin(id, true); }} />; }
+  }
   if (!profile) { setDbReadOnly(false); return <LoginScreen onSelect={handleLogin} dynProfiles={dynProfiles} />; }
   const p = profile === REVISOR.id ? REVISOR : dynProfiles.find(x => x.id === profile);
   // Perfil "Revisión" = solo lectura: bloquea toda escritura a la nube.
@@ -451,7 +459,7 @@ export default function App() {
 }
 
 // ── Primer acceso: el invitado crea SU propia contraseña (la temporal ya no vale) ──
-function SetPasswordScreen({ profile, dynProfiles, saveDynProfiles, onLogout }) {
+function SetPasswordScreen({ profile, dynProfiles, saveDynProfiles, onLogout, onDone }) {
   const [pw,     setPw]     = useState("");
   const [pw2,    setPw2]    = useState("");
   const [showPw, setShowPw] = useState(false);
@@ -465,9 +473,10 @@ function SetPasswordScreen({ profile, dynProfiles, saveDynProfiles, onLogout }) 
     if (pw !== pw2)     { setErr("Las contraseñas no coinciden."); return; }
     setBusy(true);
     try {
-      // Guarda su clave nueva y apaga la bandera temporal: al actualizarse el
-      // perfil, App re-renderiza y lo deja entrar de una vez.
-      await saveDynProfiles(dynProfiles.map(x => x.id === profile.id ? {...x, password: pw, pwTemp: false} : x));
+      // Guarda su clave nueva, apaga la bandera temporal y quema el token del
+      // link (de un solo uso). Si vino por link, onDone lo entra a la app.
+      await saveDynProfiles(dynProfiles.map(x => x.id === profile.id ? {...x, password: pw, pwTemp: false, inviteToken: null} : x));
+      if (onDone) onDone(profile.id);
     } catch (e) {
       console.error("Error guardando contraseña:", e);
       setErr("No se pudo guardar. Revisa tu conexión e intenta de nuevo.");
@@ -483,7 +492,8 @@ function SetPasswordScreen({ profile, dynProfiles, saveDynProfiles, onLogout }) 
           <div style={{width:80,height:80,margin:"0 auto 14px",borderRadius:"50%",overflow:"hidden",boxShadow:"0 0 46px #c9a22745"}}><Logo s={80}/></div>
           <div style={{fontSize:22,fontWeight:800,color:"#e8c96a"}}>¡Bienvenido{profile.name?`, ${profile.name}`:""}!</div>
           <div style={{fontSize:13,color:"#7a94a8",marginTop:8,lineHeight:1.6}}>
-            Este es tu primer acceso. Crea tu propia contraseña —<br/>solo tú la conocerás.
+            Crea tu propia contraseña — solo tú la conocerás.<br/>
+            Después entrarás siempre con {profile.email ? <>tu correo <b style={{color:"#b0c0d8"}}>{profile.email}</b></> : "tu usuario"} y esta clave.
           </div>
         </div>
 
@@ -5408,20 +5418,23 @@ function GestionTab({ profilesData, savePD, payments, savePayments, dynProfiles,
   };
   const openInvite = async p => {
     const pw = genTempPw();
-    // pwTemp: la clave es de un solo uso; al entrar la app le obliga a crear la suya.
-    await saveDynProfiles(dynProfiles.map(x => x.id===p.id ? {...x, password:pw, pwTemp:true} : x));
-    setInvite({id:p.id, name:p.name, phone:p.phone, email:p.email, pw});
+    const token = uid() + uid();  // token único del link de invitación
+    // pwTemp: la clave temporal es de respaldo; el link lleva directo a crear la suya.
+    await saveDynProfiles(dynProfiles.map(x => x.id===p.id ? {...x, password:pw, pwTemp:true, inviteToken:token} : x));
+    setInvite({id:p.id, name:p.name, phone:p.phone, email:p.email, pw, token});
     setInviteCopied(false);
   };
+  const inviteLink = invite ? `${location.origin}/?inv=${invite.token}` : "";
   const inviteMsg = invite ? (
 `Hola ${invite.name}! 👓 Te invito a la plataforma de OptiLatina.
 
-Entra aquí: ${location.origin}
-Usuario: ${invite.name}${invite.email?` (o tu correo ${invite.email})`:""}
-Clave temporal (de un solo uso): ${invite.pw}
+Abre este enlace y crea TU contraseña:
+${inviteLink}
 
-Al entrar, la app te pedirá crear TU propia contraseña — solo tú la sabrás.
-Marca "Recordar mi sesión" para no volver a escribirla.`) : "";
+Desde ahí entras siempre con tu correo${invite.email?` (${invite.email})`:""} y la contraseña que elijas.
+Marca "Recordar mi sesión" para no volver a escribirla.
+
+(Si el enlace no abre, entra a ${location.origin} y usa la clave temporal: ${invite.pw})`) : "";
   const copyInvite = async () => {
     try { await navigator.clipboard.writeText(inviteMsg); setInviteCopied(true); setTimeout(()=>setInviteCopied(false),2500); } catch {}
   };
@@ -5561,12 +5574,18 @@ Marca "Recordar mi sesión" para no volver a escribirla.`) : "";
               <div style={{textAlign:"center",marginBottom:14}}>
                 <div style={{fontSize:36}}>✉️</div>
                 <div style={{fontSize:17,fontWeight:700,color:"#fff",marginTop:6}}>Invitación para {invite.name}</div>
-                <div style={{fontSize:12,color:"#7a94a8",marginTop:4}}>Se creó una contraseña nueva para su acceso. Compártele este mensaje:</div>
+                <div style={{fontSize:12,color:"#7a94a8",marginTop:4}}>Compártele este enlace: al abrirlo crea su contraseña y entra con su correo.</div>
+              </div>
+              <div style={{marginBottom:10}}>
+                <div style={{fontSize:11,color:"#6b8c95",marginBottom:4}}>🔗 Enlace de invitación</div>
+                <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                  <div style={{flex:1,minWidth:0,background:"#050f12",border:"1px solid #14503a",borderRadius:8,padding:"9px 11px",fontFamily:"'JetBrains Mono',monospace",fontSize:11,color:"#34d399",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{inviteLink}</div>
+                  <button className="btn-g" style={{fontSize:12,padding:"8px 11px",flexShrink:0}} onClick={async()=>{try{await navigator.clipboard.writeText(inviteLink);setInviteCopied(true);setTimeout(()=>setInviteCopied(false),2500);}catch{}}}>{inviteCopied?"✓":"📋"}</button>
+                </div>
               </div>
               <div style={{background:"#050f12",border:"1px solid #0a2028",borderRadius:10,padding:"12px 14px",fontSize:12,color:"#b0c0d8",whiteSpace:"pre-wrap",lineHeight:1.6,marginBottom:8}}>{inviteMsg}</div>
-              <div style={{textAlign:"center",marginBottom:14}}>
-                <span style={{fontSize:11,color:"#6b8c95"}}>Contraseña temporal: </span>
-                <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,color:"#34d399",letterSpacing:".08em"}}>{invite.pw}</span>
+              <div style={{textAlign:"center",marginBottom:14,fontSize:10.5,color:"#6b8c95"}}>
+                Respaldo si el enlace no abre — clave temporal: <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#8aa0b8",fontWeight:700}}>{invite.pw}</span>
               </div>
               <div style={{display:"flex",gap:8,justifyContent:"center",flexWrap:"wrap"}}>
                 <a href={phoneDigits(invite.phone) ? `https://wa.me/${phoneDigits(invite.phone)}?text=${encodeURIComponent(inviteMsg)}` : `https://api.whatsapp.com/send?text=${encodeURIComponent(inviteMsg)}`}
