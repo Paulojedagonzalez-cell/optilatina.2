@@ -2173,6 +2173,8 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
   //  · Neto  = lo que queda después de los gastos fijos
   const margenBruto = mRevenue>0 ? (mGross/mRevenue*100) : 0;
   const margenNeto  = mRevenue>0 ? (mNet/mRevenue*100)  : 0;
+  // Al gerente (José) no se le muestra el MONTO de ganancia, solo el %.
+  const esGerente   = isManager(profile);
 
   // ── Comisiones de los trabajadores (del mes) ──
   // Cada trabajador (perfil de tienda) tiene su % editable; la comisión acumulada
@@ -2329,11 +2331,11 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
         <div className="rg3" style={{marginBottom:16}}>
           <Card l="Ingresos brutos"  usd={mRevenue} c="#2dcfe8"/>
           <Card l="Costo mercancía + laboratorio" usd={mCOGS} c="#fbbf24" sub="Base invertida + lab pagado — no es ganancia"/>
-          <Card l="Ganancia bruta"   usd={mGross}   c="#34d399" sub="Ingresos − base invertida"/>
+          <Card l="Ganancia bruta" {...(esGerente ? {txt:`${margenBruto.toFixed(1)}%`} : {usd:mGross})} c="#34d399" sub={esGerente ? "margen bruto" : "Ingresos − base invertida"}/>
         </div>
         <div className="rg2" style={{marginBottom:16}}>
           <Card l="Gastos fijos del mes" usd={mExpenses} c="#f87171"/>
-          <Card l="Ganancia neta"   usd={mNet}  c={mNet>=0?"#a78bfa":"#f87171"} sub="Ganancia bruta − gastos fijos"/>
+          <Card l="Ganancia neta" {...(esGerente ? {txt:`${margenNeto.toFixed(1)}%`} : {usd:mNet})} c={mNet>=0?"#a78bfa":"#f87171"} sub={esGerente ? "margen neto" : "Ganancia bruta − gastos fijos"}/>
         </div>
 
         {/* ── Márgenes detallados del mes — socios y contadora (no los trabajadores) ── */}
@@ -2377,7 +2379,9 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
 
           {hayMerc && (
             <div style={{fontSize:10,color:"#6b8c95",fontFamily:"'JetBrains Mono',monospace",marginTop:10,textAlign:"right"}}>
-              {fmtUSD(ventaRetail)} retail − {fmtUSD(costoDistrib)} costo = <span style={{color:"#34d399"}}>{fmtUSD(utilidadMerc)}</span> de ganancia en producto
+              {esGerente
+                ? <>Margen a retail: <span style={{color:"#34d399"}}>{markupRetail.toFixed(0)}%</span> sobre el costo</>
+                : <>{fmtUSD(ventaRetail)} retail − {fmtUSD(costoDistrib)} costo = <span style={{color:"#34d399"}}>{fmtUSD(utilidadMerc)}</span> de ganancia en producto</>}
             </div>
           )}
         </div>
@@ -5087,6 +5091,7 @@ function CierreTab({ sales, expenses, orders, rate, dynProfiles, profile, cashea
 
   const utilidad  = cobrado - gastosTotal;
   const margen    = cobrado>0 ? (utilidad/cobrado*100) : 0;
+  const esGerente = isManager(profile);  // al gerente: solo % de ganancia, no el monto
   const alCobrar  = utilidad + porCobrar;
 
   const buildHTML = () => {
@@ -5132,9 +5137,9 @@ function CierreTab({ sales, expenses, orders, rate, dynProfiles, profile, cashea
   </div>
   <div class="section"><div class="section-title"><span>💱 Dinero recibido por método</span><span>Bs ${flow.totBs.toLocaleString("es-VE",{maximumFractionDigits:0})} + $${flow.totUSD.toFixed(2)} + ${flow.totUSDT.toFixed(2)} USDT</span></div>${metodosHTML||'<div class="row"><span class="row-name">Sin movimientos</span></div>'}</div>
   ${byCat.map(c=>`<div class="section"><div class="section-title"><span>${c.icon} ${c.label}</span><span>$${c.total.toLocaleString("en-US",{minimumFractionDigits:2})}</span></div>${rows(c.items)}</div>`).join("")}
-  <div class="gt"><div class="lbl">Utilidad neta — cierre de caja</div><div class="amt">$${utilidad.toLocaleString("en-US",{minimumFractionDigits:2})}</div>
-    <div style="font-size:12px;opacity:.75;margin-top:6px">$${cobrado.toLocaleString("en-US",{maximumFractionDigits:0})} cobrado — $${gastosTotal.toLocaleString("en-US",{minimumFractionDigits:2})} gastos · Margen ${margen.toFixed(1)}%</div>
-    <div style="font-size:13px;margin-top:10px">🎯 Ganancia total al cobrar todo: <strong>$${alCobrar.toLocaleString("en-US",{minimumFractionDigits:2})}</strong> ($${utilidad.toFixed(2)} actuales + $${porCobrar.toFixed(2)} por cobrar)</div></div>
+  <div class="gt"><div class="lbl">${esGerente ? "Margen neto — cierre de caja" : "Utilidad neta — cierre de caja"}</div><div class="amt">${esGerente ? `${margen.toFixed(1)}%` : `$${utilidad.toLocaleString("en-US",{minimumFractionDigits:2})}`}</div>
+    <div style="font-size:12px;opacity:.75;margin-top:6px">${esGerente ? `Margen ${margen.toFixed(1)}% sobre lo cobrado del mes` : `$${cobrado.toLocaleString("en-US",{maximumFractionDigits:0})} cobrado — $${gastosTotal.toLocaleString("en-US",{minimumFractionDigits:2})} gastos · Margen ${margen.toFixed(1)}%`}</div>
+    ${esGerente ? "" : `<div style="font-size:13px;margin-top:10px">🎯 Ganancia total al cobrar todo: <strong>$${alCobrar.toLocaleString("en-US",{minimumFractionDigits:2})}</strong> ($${utilidad.toFixed(2)} actuales + $${porCobrar.toFixed(2)} por cobrar)</div>`}</div>
   ${deudores.length?`<div class="section"><div class="section-title"><span>📋 Clientes con saldo pendiente</span><span>$${porCobrar.toLocaleString("en-US")}</span></div><div class="deuda-grid">${deudoresHTML}</div></div>`:""}
   <div class="footer">OptiLatina · Cierre de ${monthName(month)} · Tasa del día: Bs ${rate} por USD</div>
 </div></body></html>`;
@@ -5221,10 +5226,10 @@ function CierreTab({ sales, expenses, orders, rate, dynProfiles, profile, cashea
       </div>
 
       <div className="card" style={{background:"#06231a",borderColor:"#14503a",textAlign:"center"}}>
-        <div style={{fontSize:11,color:"#3a9a70",textTransform:"uppercase",letterSpacing:".1em"}}>Utilidad neta del mes</div>
-        <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:30,fontWeight:700,color:utilidad>=0?"#34d399":"#f87171",marginTop:6}}>{fmtUSD(utilidad)}</div>
-        <div style={{fontSize:11,color:"#2a7a55",marginTop:4}}>{fmtUSD(cobrado)} cobrado − {fmtUSD(gastosTotal)} gastos · Margen {margen.toFixed(1)}%</div>
-        <div style={{fontSize:13,color:"#e2e8f4",marginTop:12}}>🎯 Ganancia total al cobrar todo: <strong style={{color:"#34d399",fontFamily:"'JetBrains Mono',monospace"}}>{fmtUSD(alCobrar)}</strong></div>
+        <div style={{fontSize:11,color:"#3a9a70",textTransform:"uppercase",letterSpacing:".1em"}}>{esGerente ? "Margen neto del mes" : "Utilidad neta del mes"}</div>
+        <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:30,fontWeight:700,color:utilidad>=0?"#34d399":"#f87171",marginTop:6}}>{esGerente ? `${margen.toFixed(1)}%` : fmtUSD(utilidad)}</div>
+        <div style={{fontSize:11,color:"#2a7a55",marginTop:4}}>{esGerente ? "sobre lo cobrado del mes" : <>{fmtUSD(cobrado)} cobrado − {fmtUSD(gastosTotal)} gastos · Margen {margen.toFixed(1)}%</>}</div>
+        {!esGerente && <div style={{fontSize:13,color:"#e2e8f4",marginTop:12}}>🎯 Ganancia total al cobrar todo: <strong style={{color:"#34d399",fontFamily:"'JetBrains Mono',monospace"}}>{fmtUSD(alCobrar)}</strong></div>}
       </div>
 
       {deudores.length>0 && (
