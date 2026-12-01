@@ -2179,6 +2179,23 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
   // Al gerente (José) no se le muestra el MONTO de ganancia, solo el %.
   const esGerente   = isManager(profile);
 
+  // ── Informe Ejecutivo de Rentabilidad (dueño, René, contadora — NO José) ──
+  const verInforme  = canSeeFinance(profile) && !esGerente;
+  const apTotal     = doneApart.reduce((s,o)=>s+(o.total||0),0);
+  const apCost      = doneApart.reduce((s,o)=>s+(o.cost||0),0);
+  const infIngresos = mRevenue + apTotal;              // ingresos totales (ventas + apartados entregados)
+  const infCosto    = mCOGS + apCost;                  // costo de ventas / proveedor
+  const rentOper    = mExpenses>0 ? (mNet/mExpenses*100) : 0;  // utilidad neta ÷ total gastos
+  const infPct      = v => infIngresos>0 ? (v/infIngresos*100) : 0;
+  const gastosPorCat= Object.values(monthExpenses.reduce((a,e)=>{
+    const k = recTitle(e); (a[k] ??= {label:k, amount:0, icon:recIcon(e)}).amount += e.amount; return a;
+  },{})).sort((a,b)=>b.amount-a.amount);
+  const infDiag = infIngresos<=0
+    ? "Sin ingresos registrados este mes — todavía no hay datos suficientes para evaluar la rentabilidad."
+    : mNet>0
+      ? `El mes cerró con un balance POSITIVO y financieramente saludable: la operación generó ganancias con un margen neto de ${margenNeto.toFixed(1)}%, cubriendo el costo de la mercancía y ${fmtUSD(mExpenses)} de gastos operativos.`
+      : `El mes cerró en NEGATIVO: el costo de ventas y los gastos operativos superaron los ingresos (margen neto ${margenNeto.toFixed(1)}%). Se recomienda revisar la estructura de gastos y los márgenes de venta.`;
+
   // ── Comisiones de los trabajadores (del mes) ──
   // Cada trabajador (perfil de tienda) tiene su % editable; la comisión acumulada
   // es sus ventas del mes × su %. Oculto a los trabajadores (lo ven socios/contadora).
@@ -2325,6 +2342,68 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
           {allMonths.map(m=><option key={m} value={m}>{m}</option>)}
         </select>
       </div>
+
+      {verInforme && (
+        <div className="card" style={{background:"#040d10",border:"1px solid #12303a",padding:0,overflow:"hidden"}}>
+          <div style={{background:"linear-gradient(135deg,#071822,#0a2a33)",padding:"15px 18px",borderBottom:"1px solid #12303a"}}>
+            <div style={{fontSize:16,fontWeight:800,color:"#fff"}}>📊 Informe Ejecutivo de Rentabilidad</div>
+            <div style={{fontSize:12,color:"#7aa9b8",marginTop:2}}>Consolidado de operaciones · OptiLatina · {viewMonth}</div>
+          </div>
+          <div style={{padding:"16px 18px",display:"flex",flexDirection:"column",gap:20}}>
+
+            <div>
+              <div style={{fontSize:11,fontWeight:700,color:"#2dcfe8",textTransform:"uppercase",letterSpacing:".08em",marginBottom:8}}>1 · Estado de Resultados Operativo</div>
+              <div style={{overflowX:"auto"}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5}}>
+                  <thead><tr style={{color:"#6b7e9b",borderBottom:"1px solid #12303a"}}>
+                    <th style={{textAlign:"left",padding:"6px 4px",fontWeight:600}}>Concepto</th>
+                    <th style={{textAlign:"right",padding:"6px 4px",fontWeight:600}}>Monto ($)</th>
+                    <th style={{textAlign:"right",padding:"6px 4px",fontWeight:600}}>% part.</th>
+                  </tr></thead>
+                  <tbody>
+                    <tr style={{color:"#b0c0d8"}}><td style={{padding:"5px 4px"}}>Ingresos Brutos por Ventas</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:"#2dcfe8"}}>{fmtUSD(infIngresos)}</td><td style={{textAlign:"right",color:"#6b8c95"}}>100%</td></tr>
+                    <tr style={{color:"#b0c0d8"}}><td style={{padding:"5px 4px"}}>( − ) Costo de Ventas / Proveedor</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:"#fbbf24"}}>{fmtUSD(infCosto)}</td><td style={{textAlign:"right",color:"#6b8c95"}}>{infPct(infCosto).toFixed(1)}%</td></tr>
+                    <tr style={{borderTop:"1px solid #12303a"}}><td style={{padding:"6px 4px",color:"#fff",fontWeight:700}}>= UTILIDAD BRUTA</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:"#34d399",fontWeight:700}}>{fmtUSD(mGross)}</td><td style={{textAlign:"right",color:"#34d399",fontWeight:700}}>{infPct(mGross).toFixed(1)}%</td></tr>
+                    {gastosPorCat.map(g=>(
+                      <tr key={g.label} style={{color:"#8aa0b8"}}><td style={{padding:"5px 4px 5px 14px"}}>( − ) {g.icon} {g.label}</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:"#f87171"}}>{fmtUSD(g.amount)}</td><td style={{textAlign:"right",color:"#6b8c95"}}>{infPct(g.amount).toFixed(1)}%</td></tr>
+                    ))}
+                    {gastosPorCat.length===0 && <tr style={{color:"#66778d"}}><td colSpan={3} style={{padding:"5px 4px 5px 14px"}}>Sin gastos operativos registrados este mes</td></tr>}
+                    <tr style={{borderTop:"1px solid #12303a"}}><td style={{padding:"6px 4px",color:"#fff",fontWeight:700}}>( − ) TOTAL GASTOS OPERATIVOS</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:"#f87171",fontWeight:700}}>{fmtUSD(mExpenses)}</td><td style={{textAlign:"right",color:"#f87171",fontWeight:700}}>{infPct(mExpenses).toFixed(1)}%</td></tr>
+                    <tr style={{borderTop:"2px solid #1a4050"}}><td style={{padding:"8px 4px",color:"#fff",fontWeight:800,fontSize:13}}>= UTILIDAD NETA</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:mNet>=0?"#a78bfa":"#f87171",fontWeight:800,fontSize:14}}>{fmtUSD(mNet)}</td><td style={{textAlign:"right",color:mNet>=0?"#a78bfa":"#f87171",fontWeight:800}}>{infPct(mNet).toFixed(1)}%</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <div style={{fontSize:11,fontWeight:700,color:"#2dcfe8",textTransform:"uppercase",letterSpacing:".08em",marginBottom:8}}>2 · Indicadores Clave de Rentabilidad</div>
+              <div style={{display:"flex",flexDirection:"column",gap:8}}>
+                {[
+                  {n:"Margen de Utilidad Bruta", f:"Utilidad Bruta ÷ Ingresos", v:infPct(mGross), d:"Rentabilidad directa de la mercancía"},
+                  {n:"Margen de Utilidad Neta",  f:"Utilidad Neta ÷ Ingresos",  v:infPct(mNet),   d:"% real de ganancia libre de todos los gastos"},
+                  {n:"Rentabilidad Operativa",   f:"Utilidad Neta ÷ Total Gastos", v:rentOper,    d:"Si los ingresos cubren con holgura la operación"},
+                ].map(ind=>(
+                  <div key={ind.n} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,background:"#071418",border:"1px solid #12303a",borderRadius:10,padding:"10px 13px",flexWrap:"wrap"}}>
+                    <div style={{minWidth:170,flex:1}}>
+                      <div style={{fontSize:13,fontWeight:700,color:"#e2e8f4"}}>{ind.n}</div>
+                      <div style={{fontSize:10.5,color:"#6b8c95"}}>{ind.f} · {ind.d}</div>
+                    </div>
+                    <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:20,fontWeight:800,color:ind.v>=0?"#34d399":"#f87171"}}>{ind.v.toFixed(1)}%</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div style={{fontSize:11,fontWeight:700,color:"#2dcfe8",textTransform:"uppercase",letterSpacing:".08em",marginBottom:8}}>3 · Conclusión y Evaluación</div>
+              <div style={{background:mNet>0?"#06231a":"#2a1008",border:`1px solid ${mNet>0?"#14503a":"#6a2a10"}`,borderRadius:10,padding:"12px 15px",fontSize:12.5,lineHeight:1.6,color:mNet>0?"#8fe8c0":"#fca5a5"}}>
+                <strong>Diagnóstico:</strong> {infDiag}
+              </div>
+            </div>
+
+          </div>
+        </div>
+      )}
 
       {/* ── Resumen del mes ── */}
       <div className="card" style={{background:"#030b0e",border:"1px solid #0e2530"}}>
