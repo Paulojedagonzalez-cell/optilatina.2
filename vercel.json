@@ -1,1 +1,18 @@
-{"buildCommand":"npm cache clean --force && npm install && npm run build","outputDirectory":"dist","ignoreCommand":"git diff --quiet HEAD^ HEAD -- ':(exclude)backups/**' ':(exclude)scripts/**' ':(exclude).github/**'","rewrites":[{"source":"/((?!api/).*)","destination":"/index.html"}]}
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- ':(exclude)backups/**' ':(exclude)scripts/**' ':(exclude).github/**'",
+  "rewrites": [
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }]
+    },
+    {
+      "source": "/index.html",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }]
+    }
+  ]
+}
