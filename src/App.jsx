@@ -1520,7 +1520,7 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
         {tab==="compras"  && <ComprasTab {...{purchases,savePurchases,rate,isMobile}} />}
         {tab==="history"  && <HistTab    {...{byDate,sortedDates,setDD,storeFilter,sales,clearSales,isOwner:profile.id==="owner",orders,rate}} />}
         {tab==="miperfil" && <ProfileSettingsTab profile={profile} dynProfiles={dynProfiles} saveDynProfiles={saveDynProfiles}/>}
-        {tab==="ajustes"  && profile.id==="owner" && <GestionTab {...{profilesData,savePD,payments,savePayments,dynProfiles,saveDynProfiles,setViewAs,switchTo,recovery,fixedExpenses,saveFixedExpenses,rate}} />}
+        {tab==="ajustes"  && profile.id==="owner" && <GestionTab {...{profilesData,savePD,payments,savePayments,dynProfiles,saveDynProfiles,setViewAs,switchTo,recovery,fixedExpenses,saveFixedExpenses,rate,sales,orders,expenses,deposits,cashea,clearSales,saveOrders,saveExpenses,saveDeposits,saveCashea}} />}
       </main>
 
       {/* ── MOBILE BOTTOM NAV ── */}
@@ -5336,7 +5336,7 @@ function CierreTab({ sales, expenses, orders, rate, dynProfiles, profile, cashea
   );
 }
 
-function GestionTab({ profilesData, savePD, payments, savePayments, dynProfiles, saveDynProfiles, setViewAs, switchTo, recovery = [], fixedExpenses = DEFAULT_FIXED, saveFixedExpenses, rate }) {
+function GestionTab({ profilesData, savePD, payments, savePayments, dynProfiles, saveDynProfiles, setViewAs, switchTo, recovery = [], fixedExpenses = DEFAULT_FIXED, saveFixedExpenses, rate, sales = [], orders = [], expenses = [], deposits = [], cashea = [], clearSales, saveOrders, saveExpenses, saveDeposits, saveCashea }) {
   // Gastos fijos: mismos que se ven en Finanzas, editables también desde aquí.
   const [fx, setFx] = useState(null);        // borrador (null = usar el guardado)
   const [fxSaved, setFxSaved] = useState(false);
@@ -5431,6 +5431,32 @@ Marca "Recordar mi sesión" para no volver a escribirla.
 (Si el enlace no abre, entra a ${location.origin} y usa la clave temporal: ${invite.pw})`) : "";
   const copyInvite = async () => {
     try { await navigator.clipboard.writeText(inviteMsg); setInviteCopied(true); setTimeout(()=>setInviteCopied(false),2500); } catch {}
+  };
+
+  // ── Reiniciar a "día 1": borrar datos de prueba (ventas, apartados, gastos, depósitos, Cashea) ──
+  const [resetStep, setResetStep] = useState(0);  // 0 normal · 1 confirmando
+  const [resetPin,  setResetPin]  = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
+  const [resetErr,  setResetErr]  = useState("");
+  const RESET_PIN = "1234";  // PIN de seguridad para borrar los datos de prueba
+  const nReset = sales.length + orders.length + expenses.length + deposits.length + cashea.length;
+  const cancelReset = () => { setResetStep(0); setResetPin(""); setResetErr(""); };
+  const doReset = async () => {
+    if (resetPin !== RESET_PIN) { setResetErr("PIN de seguridad incorrecto."); return; }
+    setResetBusy(true); setResetErr("");
+    try {
+      if (clearSales)   await clearSales();
+      if (saveOrders)   await saveOrders([]);
+      if (saveExpenses) await saveExpenses([]);
+      if (saveDeposits) await saveDeposits([]);
+      if (saveCashea)   await saveCashea([]);
+      setResetDone(true); setResetStep(0); setResetPin("");
+      setTimeout(()=>setResetDone(false), 5000);
+    } catch (e) {
+      console.error("reset día 1:", e);
+      setResetErr("No se pudo borrar todo. Revisa tu conexión e intenta de nuevo.");
+    } finally { setResetBusy(false); }
   };
 
   return (
@@ -5682,6 +5708,35 @@ Marca "Recordar mi sesión" para no volver a escribirla.
           <div style={{display:"flex",justifyContent:"flex-end"}}>
             <button className="btn-p" style={{minWidth:160}} onClick={handleSavePay} disabled={savingPay}><ICheck/>{savingPay?"Guardando...":"Guardar métodos"}</button>
           </div>
+        </div>
+
+        {/* ── Zona de reinicio: borrar datos de prueba (día 1) ── */}
+        <div className="card" style={{background:"#1a0a04",border:"1px solid #4a2010"}}>
+          <div style={{fontSize:12,fontWeight:700,color:"#f87171",textTransform:"uppercase",letterSpacing:".07em",marginBottom:6}}>⚠️ Reiniciar a día 1</div>
+          <div style={{fontSize:12.5,color:"#c9a0a0",lineHeight:1.6,marginBottom:12}}>
+            Borra los <b>datos de prueba</b>: ventas, apartados, gastos, depósitos y ventas Cashea.
+            Deja intacto el <b>inventario, los perfiles y la configuración</b>. No se puede deshacer.
+            <div style={{marginTop:8,fontFamily:"'JetBrains Mono',monospace",fontSize:11.5,color:"#8aa0b8"}}>
+              Se borrarán: {sales.length} ventas · {orders.length} apartados · {expenses.length} gastos · {deposits.length} depósitos · {cashea.length} Cashea
+            </div>
+          </div>
+          {resetDone
+            ? <div style={{background:"#0f2820",border:"1px solid #1a4a30",borderRadius:10,padding:"12px 14px",fontSize:13,color:"#34d399"}}>✓ Listo — la tienda arrancó en día 1. Inventario y configuración intactos.</div>
+            : resetStep===0
+              ? <button className="btn-g" style={{color:"#f87171",borderColor:"#4a2020",fontSize:13}} disabled={nReset===0} onClick={()=>setResetStep(1)}>
+                  {nReset===0 ? "No hay datos de prueba que borrar" : `🗑 Borrar ${nReset} registro(s) de prueba`}
+                </button>
+              : <div style={{display:"flex",flexDirection:"column",gap:10}}>
+                  <div style={{fontSize:13,color:"#fbbf24"}}>🔒 Para confirmar, escribe tu PIN de seguridad:</div>
+                  <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+                    <input type="password" inputMode="numeric" maxLength={4} autoFocus value={resetPin}
+                      onChange={e=>{setResetPin(e.target.value.replace(/\D/g,""));setResetErr("");}}
+                      placeholder="PIN" style={{width:92,background:"#0a1420",border:"1px solid #4a2020",borderRadius:8,padding:"9px 12px",color:"#fff",fontFamily:"'JetBrains Mono',monospace",fontSize:16,letterSpacing:".3em",textAlign:"center"}}/>
+                    <button className="btn-d" style={{fontSize:13}} onClick={doReset} disabled={resetBusy||resetPin.length<4}>{resetBusy?"Borrando…":"Sí, borrar todo"}</button>
+                    <button className="btn-g" style={{fontSize:13}} onClick={cancelReset} disabled={resetBusy}>Cancelar</button>
+                  </div>
+                </div>}
+          {resetErr && <div style={{marginTop:8,fontSize:12,color:"#f87171"}}>{resetErr}</div>}
         </div>
       </div>
     </div>
