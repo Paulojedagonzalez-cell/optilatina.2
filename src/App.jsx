@@ -1486,12 +1486,6 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
               </div>
             )}
           </div>
-          {/* Capital invertido total: solo lo ve el dueño. */}
-          {isOwner(profile) && <>
-            <div style={{fontSize:10,color:"#6b7e9b",marginBottom:3}}>INVERTIDO (USD)</div>
-            <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:13,fontWeight:600,color:"#60a5fa"}}>{fmtUSD(totalInvested)}</div>
-            <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:11,color:"#fbbf24",marginTop:1}}>{fmtBs(totalInvested,rate)}</div>
-          </>}
           {/* Actualizar + Logout — siempre visibles */}
           <RefreshBtn refreshData={refreshData} style={{marginTop:12,width:"100%",padding:"9px 10px",borderColor:"#1a3040",color:"#7aa9b8"}}/>
           <button
