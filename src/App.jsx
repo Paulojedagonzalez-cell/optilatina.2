@@ -1565,12 +1565,16 @@ function AdminView({ profile, inventory, sales, rate, deposits, expenses, invest
       {/* ── MOBILE BOTTOM NAV ── */}
       {isMobile && (
         <nav className="mob-nav">
-          {NAV_ITEMS.filter(({id})=>navAllowed(id)).map(({id,I,l})=>(
-            <button key={id} className={`mob-nav-btn ${tab===id?"active":""}`} onClick={()=>setTab(id)}>
-              <I/><span>{l}</span>
-            </button>
-          ))}
-          <button className={`mob-nav-btn ${["week","miperfil","ajustes","cierre"].includes(tab)?"active":""}`}
+          {/* Ítems que se deslizan (hay muchos y no caben todos en pantallas angostas) */}
+          <div className="mob-nav-scroll">
+            {NAV_ITEMS.filter(({id})=>navAllowed(id)).map(({id,I,l})=>(
+              <button key={id} className={`mob-nav-btn mob-nav-item ${tab===id?"active":""}`} onClick={()=>setTab(id)}>
+                <I/><span>{l}</span>
+              </button>
+            ))}
+          </div>
+          {/* "Más" queda SIEMPRE fijo a la derecha (lleva a Finanzas, Cierre, Gestión…) */}
+          <button className={`mob-nav-btn mob-nav-mas ${["week","miperfil","ajustes","cierre"].includes(tab)?"active":""}`}
             onClick={()=>setTab(tab==="miperfil"||tab==="ajustes"?"miperfil":"week")}
             style={{position:"relative"}}>
             <IGear/>
@@ -2397,11 +2401,11 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
             <div>
               <div style={{fontSize:11,fontWeight:700,color:"#2dcfe8",textTransform:"uppercase",letterSpacing:".08em",marginBottom:8}}>1 · Estado de Resultados Operativo</div>
               <div style={{overflowX:"auto"}}>
-                <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5,tableLayout:"fixed",minWidth:0}}>
                   <thead><tr style={{color:"#6b7e9b",borderBottom:"1px solid #12303a"}}>
-                    <th style={{textAlign:"left",padding:"6px 4px",fontWeight:600}}>Concepto</th>
-                    <th style={{textAlign:"right",padding:"6px 4px",fontWeight:600}}>Monto ($)</th>
-                    <th style={{textAlign:"right",padding:"6px 4px",fontWeight:600}}>% part.</th>
+                    <th style={{textAlign:"left",padding:"6px 4px",fontWeight:600,width:"54%"}}>Concepto</th>
+                    <th style={{textAlign:"right",padding:"6px 4px",fontWeight:600,width:"28%"}}>Monto ($)</th>
+                    <th style={{textAlign:"right",padding:"6px 4px",fontWeight:600,width:"18%"}}>% part.</th>
                   </tr></thead>
                   <tbody>
                     <tr style={{color:"#b0c0d8"}}><td style={{padding:"5px 4px"}}>Ingresos Brutos por Ventas</td><td style={{textAlign:"right",fontFamily:"'JetBrains Mono',monospace",color:"#2dcfe8"}}>{fmtUSD(infIngresos)}</td><td style={{textAlign:"right",color:"#6b8c95"}}>100%</td></tr>

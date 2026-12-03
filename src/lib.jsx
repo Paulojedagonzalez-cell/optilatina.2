@@ -167,7 +167,11 @@ tr:hover td{background:#061215}
 .mob-header{display:none}
 @media(max-width:767px){
   .desk-sidebar{display:none!important}
-  .mob-nav{display:flex;position:fixed;bottom:0;left:0;right:0;background:#050f12;border-top:1px solid #0a2028;z-index:50;padding:4px 0 max(4px,env(safe-area-inset-bottom))}
+  .mob-nav{display:flex;align-items:stretch;position:fixed;bottom:0;left:0;right:0;background:#050f12;border-top:1px solid #0a2028;z-index:50;padding:4px 0 max(4px,env(safe-area-inset-bottom))}
+  .mob-nav-scroll{flex:1;min-width:0;display:flex;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .mob-nav-scroll::-webkit-scrollbar{display:none}
+  .mob-nav-item{flex:0 0 auto!important;min-width:58px}
+  .mob-nav-mas{flex:0 0 auto!important;min-width:54px;border-left:1px solid #0a2028}
   .mob-header{display:flex;align-items:center;justify-content:space-between;background:#050f12;border-bottom:1px solid #0a2028;padding:calc(env(safe-area-inset-top,0px) + 10px) 16px 10px;position:sticky;top:0;z-index:40}
   .mob-nav-btn{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border:none;background:transparent;color:#78939f;font-family:'Outfit',sans-serif;font-size:10px;cursor:pointer;transition:color .2s}
   .mob-nav-btn.active{color:#2dcfe8}
