@@ -913,7 +913,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
               style={{width:"100%",background:"#0a1420",border:"1px solid #16303a",borderRadius:12,padding:"13px 16px",color:"#fff",fontSize:15,marginBottom:14,boxSizing:"border-box"}}/>
             {(() => {
               const q = normText(buscar);
-              const items = (inventory||[]).filter(p => !q || normText(`${p.name||""} ${p.cat||""} ${p.description||""}`).includes(q));
+              const items = (inventory||[]).filter(p => !q || normText(`${p.name||""} ${p.cat||""} ${p.description||""} ${p.code||""}`).includes(q));
               if (!buscar.trim()) return <div style={{color:"#66778d",fontSize:13,textAlign:"center",padding:"30px 0"}}>Escribe para buscar en el inventario.</div>;
               if (items.length===0) return <div style={{color:"#66778d",fontSize:13,textAlign:"center",padding:"30px 0"}}>No se encontró "{buscar}".</div>;
               return (
@@ -923,6 +923,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
                       <div style={{minWidth:150,flex:1}}>
                         <div style={{fontSize:14,fontWeight:700,color:"#e2e8f4"}}>{p.name}</div>
                         <div style={{fontSize:11.5,color:"#8aa0b8"}}>{p.cat||"—"}{p.description?` · ${p.description}`:""}</div>
+                        {p.code&&<div style={{fontSize:11,color:"#4a9ab0",fontFamily:"'JetBrains Mono',monospace",marginTop:1}}>🔖 {p.code}</div>}
                       </div>
                       <div style={{textAlign:"right"}}>
                         <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:15,fontWeight:700,color:"#34d399"}}>{Number(p.price)>0?fmtUSD(p.price):"sin precio"}</div>
@@ -3679,7 +3680,7 @@ function InvTab({inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,di
   const sinPrecio = inventory.filter(p=>!p.isService && !(Number(p.price)>Number(p.cost))).length;
   const dist = distributors.find(d=>d.id===distId) || null;
   const waPhone = p => { const x=phoneDigits(p); return x.startsWith("58")?x:x.replace(/^0/,"58"); };
-  const filtered=inventory.filter(p=>(filter==="Todos"||p.cat===filter)&&(search===""||p.name.toLowerCase().includes(search.toLowerCase())))
+  const filtered=inventory.filter(p=>(filter==="Todos"||p.cat===filter)&&(search===""||`${p.name||""} ${p.code||""}`.toLowerCase().includes(search.toLowerCase())))
     .sort((a,b)=>{
       if (orden==="nombre") return 0;   // deja el orden que ya trae
       const ma=margenDe(a), mb=margenDe(b);
@@ -3803,7 +3804,7 @@ function InvTab({inventory,saveInv,totalInvested,totalRetail,setInvModal,rate,di
         💡 <strong style={{color:"#60a5fa"}}>Invertido</strong> = lo que pagaste; se recupera y se reinvierte, <u>no es tuyo</u>. &nbsp;<strong style={{color:"#a78bfa"}}>Ganancia</strong> = lo que ganas encima ({fmtUSD(totalRetail)} − {fmtUSD(totalInvested)} = <strong style={{color:"#a78bfa"}}>{fmtUSD(totalRetail-totalInvested)}</strong>).
       </div>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
-        <input placeholder="Buscar..." value={search} onChange={e=>setSearch(e.target.value)} style={{background:"#0c1220",border:"1px solid #141e30",borderRadius:8,padding:"8px 12px",color:"#e2e8f4",fontFamily:"'Outfit',sans-serif",fontSize:13,width:190}}/>
+        <input placeholder="Buscar por nombre o código…" value={search} onChange={e=>setSearch(e.target.value)} style={{background:"#0c1220",border:"1px solid #141e30",borderRadius:8,padding:"8px 12px",color:"#e2e8f4",fontFamily:"'Outfit',sans-serif",fontSize:13,width:190}}/>
         {["Todos",...CATS].map(c=>(
           <button key={c} onClick={()=>setFilter(c)} style={{background:filter===c?"#0f1e35":"transparent",border:`1px solid ${filter===c?"#1e3a60":"#141e30"}`,color:filter===c?"#60a5fa":"#6b7e9b",borderRadius:20,padding:"4px 12px",fontSize:12,fontFamily:"'Outfit',sans-serif",cursor:"pointer"}}>{c}</button>
         ))}
@@ -6150,19 +6151,21 @@ function HistTab({byDate,sortedDates,setDD,sales=[],clearSales,isOwner=false,ord
 // ── Modals ────────────────────────────────────────────────────────────────────
 function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=null,onClose,rate,initialMode="normal"}) {
   const photoRef   = useRef(null);
-  const scanRef    = useRef(null);  // cámara (capture)
-  const galRef     = useRef(null);  // galería (varias fotos)
+  const scanRef    = useRef(null);  // cámara (capture) — recibo
+  const galRef     = useRef(null);  // galería (varias fotos) — recibo
+  const codeCamRef = useRef(null);  // cámara — código de montura
+  const codeGalRef = useRef(null);  // galería — código de montura
   const [mode, setMode] = useState(initialMode);
   // Serials existentes como estado local: quitar uno no cierra el modal
   const [existingSerials, setExistingSerials] = useState(item?.serials || []);
   const [f,setF]=useState({
     name:item?.name??"", cat:item?.cat??CATS[0],
-    cost:item?.cost??"", price:item?.price??"",
+    cost:item?.cost??"", price:item?.price??"", code:item?.code??"",
     isService:item?.isService??(item?.stock===999)??false,
     newSerials:"", qty:"", minStock:item?.minStock??3,
     photo:item?.photo??null, description:item?.description??"",
   });
-  const [fastItems, setFastItems] = useState([{id:uid(),name:"",cat:CATS[0],cost:"",price:"",serials:"",qty:"",photo:null}]);
+  const [fastItems, setFastItems] = useState([{id:uid(),name:"",cat:CATS[0],cost:"",price:"",serials:"",qty:"",photo:null,code:""}]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -6231,6 +6234,50 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
         serials: "",
         qty: (d.qty != null && d.qty !== "" && Number(d.qty) > 0) ? String(d.qty) : "",
         photo: null,
+        code: String(d.codigo || "").trim(),
+      })));
+    } catch {
+      setErr("No se pudo procesar la imagen. Revisa tu conexión e intenta de nuevo.");
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  // Escanear el CÓDIGO impreso en la(s) montura(s) con IA → cada código queda
+  // como un producto listo para ponerle precio y cantidad.
+  const scanCode = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    setErr(""); setScanInfo(null); setScanning(true);
+    try {
+      const images = [];
+      for (const file of files.slice(0, 6)) images.push(await compressImage(file, 1600, 0.8));
+      const res = await fetch("/api/scan-code", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ images }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 503 || json.error === "not_configured") {
+        setErr("El escáner todavía no está activado. Pídeselo al administrador (falta conectar la clave de IA en el servidor)."); return;
+      }
+      if (!res.ok || !json.ok) {
+        setErr(json.message || "No se pudo leer el código. Toma la foto bien enfocada y con buena luz sobre el texto impreso."); return;
+      }
+      const items = Array.isArray(json.data?.items) ? json.data.items : [];
+      if (!items.length) {
+        setErr("No se reconoció ningún código. Enfoca bien el texto impreso en la montura (ej: TR90 9784 55-18-138)."); return;
+      }
+      // Marca los códigos que YA existen en el inventario, para avisar.
+      const existing = new Set(inventory.map(p => (p.code||"").trim().toLowerCase()).filter(Boolean));
+      const dups = items.filter(d => existing.has(String(d.codigo||"").trim().toLowerCase())).length;
+      setScanInfo({ distributor: "", receiptNumber: "", count: items.length, pages: json.pages || 1, codeScan: true, dups });
+      setFastItems(items.map(d => ({
+        id: uid(),
+        name: String(d.name || d.modelo || d.codigo || "").trim(),
+        cat: "Montura",
+        cost: "", price: "", serials: "", qty: "1", photo: null,
+        code: String(d.codigo || "").trim(),
       })));
     } catch {
       setErr("No se pudo procesar la imagen. Revisa tu conexión e intenta de nuevo.");
@@ -6257,7 +6304,7 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
     const parsed = rows.map(l => {
       const [name, cost, qty, price] = l.split("|").map(x => (x ?? "").trim());
       return { id: uid(), name: name || "", cat: "Montura",
-        cost: cost || "", price: price || "", serials: "", qty: qty || "", photo: null };
+        cost: cost || "", price: price || "", serials: "", qty: qty || "", photo: null, code: "" };
     }).filter(r => r.name);
     if (!parsed.length) { setErr("No se reconoció ninguna línea. Usa el formato: nombre | costo | cantidad"); return; }
     setFastItems(parsed);
@@ -6282,6 +6329,7 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
     if (dupInOthers.length) { setErr(`Estos códigos ya existen en otro producto: ${dupInOthers.join(", ")}`); return; }
     setSaving(true);
     const it={...(item||{}), id:item?.id??uid(),name:f.name.trim(),cat:f.cat,cost:Number(f.cost)||0,price:Number(f.price),
+      code:(f.code||"").trim(),
       isService:f.isService,serials:f.isService?[]:[...allSerials,...genAutoCodes(qtyNew)],photo:f.photo,description:f.description,
       minStock:Math.max(0, parseInt(f.minStock) || 3)};
     await saveInv(item?inventory.map(p=>p.id===item.id?it:p):[...inventory,it]);
@@ -6303,7 +6351,7 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
     }
     setSaving(true);
     const newItems=rows.map(it=>({id:uid(),name:it.name.trim(),cat:it.cat,cost:Number(it.cost)||0,price:Number(it.price),
-      isService:false,
+      isService:false, code:(it.code||"").trim(),
       serials:[...it.serials.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean), ...genAutoCodes(Math.max(0, parseInt(it.qty) || 0))],
       photo:it.photo,description:""}));
     await saveInv([...inventory,...newItems]);
@@ -6393,6 +6441,10 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
           )}
 
           <div className="field" style={{marginBottom:12}}>
+            <label>Código de la montura (impreso en el lente, opcional)</label>
+            <input placeholder="Ej: TR90 9784 55-18-138" value={f.code} onChange={e=>sf("code",e.target.value)} style={{fontFamily:"'JetBrains Mono',monospace"}}/>
+          </div>
+          <div className="field" style={{marginBottom:12}}>
             <label>Descripción / Notas (opcional)</label>
             <input placeholder="Color, material, detalles…" value={f.description} onChange={e=>sf("description",e.target.value)}/>
           </div>
@@ -6451,7 +6503,7 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
         </>)}
 
         {mode==="fast"&&!item&&(<>
-          <div style={{fontSize:11,color:"#6b8c95",marginBottom:12,lineHeight:1.5}}>Toma foto del recibo del distribuidor y el sistema carga la mercancía, o agrégala a mano.</div>
+          <div style={{fontSize:11,color:"#6b8c95",marginBottom:12,lineHeight:1.5}}>Toma foto del <strong>recibo del distribuidor</strong>, o del <strong>código impreso en cada montura</strong>, y el sistema carga la mercancía. O agrégala a mano.</div>
 
           {/* Escanear recibo del distribuidor — cámara o galería */}
           <input ref={scanRef} type="file" accept="image/*" capture="environment" style={{display:"none"}} onChange={scanReceipt}/>
@@ -6467,6 +6519,24 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
             </div>
           )}
           <div style={{fontSize:10,color:"#6b8c95",textAlign:"center",marginBottom:12}}>La cámara toma 1 foto; con <strong>Galería</strong> puedes elegir varias páginas a la vez. O agrégalo a mano abajo.</div>
+
+          {/* Escanear el CÓDIGO impreso en cada montura — cámara o galería */}
+          <div style={{borderTop:"1px solid #0a2028",margin:"2px 0 12px"}}/>
+          <div style={{fontSize:11,color:"#2dcfe8",fontWeight:600,marginBottom:6}}>📷 O toma foto del CÓDIGO de la montura</div>
+          <div style={{fontSize:10,color:"#6b8c95",marginBottom:8,lineHeight:1.5}}>El código impreso en la varilla o el puente (ej: <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#4a9ab0"}}>TR90 9784 55-18-138</span>). La IA lo lee y lo deja listo; tú le pones precio y cantidad.</div>
+          <input ref={codeCamRef} type="file" accept="image/*" capture="environment" style={{display:"none"}} onChange={scanCode}/>
+          <input ref={codeGalRef} type="file" accept="image/*" multiple style={{display:"none"}} onChange={scanCode}/>
+          {scanning ? (
+            <button className="btn-p" disabled style={{width:"100%",justifyContent:"center",marginBottom:10,background:"#0a2028",opacity:.7}}>📸 Leyendo código…</button>
+          ) : (
+            <div style={{display:"flex",gap:8,marginBottom:10}}>
+              <button className="btn-p" onClick={()=>codeCamRef.current?.click()}
+                style={{flex:1,justifyContent:"center",background:"linear-gradient(135deg,#0a5a6a,#0e7a8c)"}}>📷 Foto del código</button>
+              <button className="btn-g" onClick={()=>codeGalRef.current?.click()}
+                style={{flex:1,justifyContent:"center"}}>🖼️ Galería</button>
+            </div>
+          )}
+          <div style={{fontSize:10,color:"#6b8c95",textAlign:"center",marginBottom:12}}>Puedes tomar varias fotos (una por montura) y se cargan todas.</div>
 
           {/* Importar lista pegada */}
           <button className="btn-g" onClick={()=>setShowImport(v=>!v)} style={{width:"100%",justifyContent:"center",fontSize:12,marginBottom:showImport?8:12}}>
@@ -6486,8 +6556,8 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
 
           {scanInfo && (
             <div style={{background:"#06231a",border:"1px solid #14503a",borderRadius:10,padding:"9px 13px",fontSize:12,color:"#34d399",marginBottom:12}}>
-              ✓ Detecté <strong>{scanInfo.count}</strong> producto(s){scanInfo.pages>1?` en ${scanInfo.pages} páginas`:""}
-              {scanInfo.distributor?` · ${scanInfo.distributor}`:""}{scanInfo.receiptNumber?` · Nota ${scanInfo.receiptNumber}`:""}.
+              ✓ {scanInfo.codeScan ? <>Leí <strong>{scanInfo.count}</strong> código(s) de montura</> : <>Detecté <strong>{scanInfo.count}</strong> producto(s){scanInfo.pages>1?` en ${scanInfo.pages} páginas`:""}{scanInfo.distributor?` · ${scanInfo.distributor}`:""}{scanInfo.receiptNumber?` · Nota ${scanInfo.receiptNumber}`:""}</>}.
+              {scanInfo.codeScan && scanInfo.dups>0 && <div style={{color:"#fbbf24",marginTop:3}}>⚠️ {scanInfo.dups} de esos código(s) ya están en el inventario — revisa para no duplicar.</div>}
               <div style={{color:"#fbbf24",marginTop:3}}>Revisa y corrige lo que haga falta, ponle precio de venta y guarda.</div>
             </div>
           )}
@@ -6528,6 +6598,8 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
                     <div className="field"><label style={{fontSize:9}}>Categoría</label>
                       <select value={it.cat} onChange={e=>sfi(it.id,"cat",e.target.value)} style={{padding:"6px 8px",fontSize:12}}>
                         {CATS.filter(c=>c!=="Servicio").map(c=><option key={c}>{c}</option>)}</select></div>
+                    <div className="field" style={{gridColumn:"1/-1"}}><label style={{fontSize:9}}>Código de la montura (impreso en el lente)</label>
+                      <input placeholder="Ej: TR90 9784 55-18-138" value={it.code||""} onChange={e=>sfi(it.id,"code",e.target.value)} style={{padding:"6px 9px",fontFamily:"'JetBrains Mono',monospace",fontSize:11}}/></div>
                     <div className="field"><label style={{fontSize:9}}>Costo USD</label>
                       <input type="number" min="0" step="0.01" placeholder="0.00" value={it.cost} onChange={e=>sfi(it.id,"cost",e.target.value)} style={{padding:"6px 9px",fontSize:12}}/></div>
                     <div className="field"><label style={{fontSize:9}}>Precio USD {incomplete&&<span style={{color:"#f87171"}}>*</span>}</label>
@@ -6563,7 +6635,7 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
             );
           })()}
           <div style={{display:"flex",justifyContent:"space-between",marginTop:12,alignItems:"center"}}>
-            <button className="btn-g" style={{fontSize:12}} onClick={()=>setFastItems(f=>[...f,{id:uid(),name:"",cat:CATS[0],cost:"",price:"",serials:"",qty:"",photo:null}])}><IPlus/> Otro producto</button>
+            <button className="btn-g" style={{fontSize:12}} onClick={()=>setFastItems(f=>[...f,{id:uid(),name:"",cat:CATS[0],cost:"",price:"",serials:"",qty:"",photo:null,code:""}])}><IPlus/> Otro producto</button>
             <div style={{display:"flex",gap:8}}>
               <button className="btn-g" onClick={onClose}>Cancelar</button>
               <button className="btn-p" onClick={saveFast} disabled={saving} style={{minWidth:150}}>

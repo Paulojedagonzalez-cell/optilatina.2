@@ -154,6 +154,7 @@ export async function dbSaveInventory(items) {
   await DB.upsertMany("inventory", items.map(p => ({
     id: p.id, name: p.name, cat: p.cat,
     cost: p.cost, price: p.price,
+    code: p.code ?? "",          // código impreso del lente/montura (ej TR90 9784 55-18-138)
     isService: p.isService ?? false,
     serials: p.serials ?? [],
     photo: p.photo ?? null,
