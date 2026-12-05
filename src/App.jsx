@@ -6591,7 +6591,7 @@ function InvModal({item,inventory,saveInv,purchases=[],savePurchases,storeId=nul
                     <input type="file" accept="image/*" capture="environment" style={{display:"none"}}
                       onChange={e=>handlePhoto(e, it.id)}/>
                   </label>
-                  <div style={{flex:1,display:"grid",gridTemplateColumns:"2fr 1fr",gap:7}}>
+                  <div style={{flex:1,minWidth:0,display:"grid",gridTemplateColumns:"minmax(0,2fr) minmax(0,1fr)",gap:7}}>
                     <div className="field"><label style={{fontSize:9}}>Nombre</label>
                       <input placeholder="Nombre del producto" value={it.name} onChange={e=>sfi(it.id,"name",e.target.value)} style={{padding:"6px 9px",fontSize:12}}/>
                       {dupName&&<span style={{fontSize:9,color:"#fbbf24"}}>⚠️ ya existe</span>}</div>

@@ -124,9 +124,9 @@ input,select{outline:none}button{cursor:pointer}
 .btn-g:hover{border-color:#1a5060;color:#6abbc8}
 .btn-d{background:#2a1010;border:1px solid #4a1a1a;color:#f87171;border-radius:8px;padding:7px 11px;font-family:'Outfit',sans-serif;font-size:13px;cursor:pointer}
 .btn-d:hover{background:#3a1414}
-.field{display:flex;flex-direction:column;gap:6px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .field label{font-size:11px;color:#78939f;font-weight:600;text-transform:uppercase;letter-spacing:.07em}
-.field input,.field select{background:#050e10;border:1px solid #0d2a30;border-radius:8px;padding:10px 13px;color:#e2e8f4;font-family:'Outfit',sans-serif;font-size:14px;transition:border .2s}
+.field input,.field select{background:#050e10;border:1px solid #0d2a30;border-radius:8px;padding:10px 13px;color:#e2e8f4;font-family:'Outfit',sans-serif;font-size:14px;transition:border .2s;width:100%;min-width:0;box-sizing:border-box}
 .field input:focus,.field select:focus{border-color:#0e7a8c}
 .field select option{background:#071418}
 table{width:100%;border-collapse:collapse}
