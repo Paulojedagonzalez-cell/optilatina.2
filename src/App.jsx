@@ -84,6 +84,7 @@ import {
   isManager,
   isGestion,
   COMMISSION_DEFAULT,
+  JORNADA_DEFAULT,
   canSeeFinance,
   canEditFinance,
   canEditInventory,
@@ -785,6 +786,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
         total: (d.total != null && d.total !== "") ? String(d.total) : "",
         abono: (d.abono != null && d.abono !== "" && Number(d.abono) > 0) ? String(d.abono) : "",
         method: normMethod(d.paymentMethod) === "pagoMovil" ? "bank" : (d.paymentMethod || "cash"),
+        jornada: false,
       });
     } catch (err) {
       console.error("scanSaleTicket error:", err);
@@ -798,7 +800,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
   // reusando el MISMO formulario de confirmación (se elige la montura del inventario).
   const openManualDraft = () => {
     setSaleErr("");
-    setSaleDraft({ customer:"", phone:"", monturaRaw:"", monturaId:"", cristal:"", total:"", abono:"", method:"cash" });
+    setSaleDraft({ customer:"", phone:"", monturaRaw:"", monturaId:"", cristal:"", total:"", abono:"", method:"cash", jornada:false });
   };
 
   // Cálculos del borrador del ticket (una montura + cristal)
@@ -837,6 +839,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
           cost: draftMontura.cost || 0, productId: draftMontura.id, cat: draftMontura.cat,
           payments: dAbono > 0 ? [{ id: uid(), date: today(), amount: dAbono, method: saleDraft.method, amountBs: isBs ? dAbono * rate : null, rate }] : [],
           status: "pendiente", storeId: profile.id, createdAt: new Date().toISOString(), createdDate: today(), viaTicket: true,
+          jornada: !!saleDraft.jornada,
           confirmed: false,   // la contadora debe confirmarlo (recibo subido por el empleado)
         };
         await saveOrders([...(orders || []), order]);
@@ -850,6 +853,7 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
           cost: draftMontura.cost, price: dTotal, qty: 1, total: dTotal, profit: dTotal - draftMontura.cost,
           totalBs: isBs ? dTotal * rate : null, serials: assignedSerials,
           frameType: null, crystalType: saleDraft.cristal || null, lab: null, labCost: 0, rx: null,
+          jornada: !!saleDraft.jornada,
           confirmed: false,   // la contadora debe confirmar el recibo
         };
         await saveSal([...sales, sale]);
@@ -1107,6 +1111,20 @@ function StoreView({ profile, inventory, sales, rate, payments, orders, saveOrde
                 </button>
               ))}
             </div>
+
+            {/* ¿Venta por jornada? → comisión mayor para el trabajador */}
+            <button onClick={()=>setDraft("jornada",!saleDraft.jornada)}
+              style={{width:"100%",display:"flex",alignItems:"center",gap:10,textAlign:"left",marginBottom:16,
+                background:saleDraft.jornada?"#1a1407":"#071418",border:`1px solid ${saleDraft.jornada?"#b8860b":"#0d2a30"}`,
+                borderRadius:10,padding:"11px 13px",cursor:"pointer"}}>
+              <div style={{width:22,height:22,borderRadius:6,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",
+                background:saleDraft.jornada?"#b8860b":"transparent",border:`2px solid ${saleDraft.jornada?"#b8860b":"#2a5060"}`,
+                color:"#fff",fontSize:14,fontWeight:900}}>{saleDraft.jornada?"✓":""}</div>
+              <div style={{minWidth:0}}>
+                <div style={{fontSize:13,fontWeight:700,color:saleDraft.jornada?"#e8c96a":"#9abac8"}}>🚶 Venta por jornada</div>
+                <div style={{fontSize:10.5,color:"#6b8c95",marginTop:1}}>Márcala si la hiciste en jornada (la comisión es mayor).</div>
+              </div>
+            </button>
 
             <div style={{borderTop:"1px solid #0a2028",paddingTop:14,marginBottom:14}}>
               <div style={{fontSize:10,color:"#6b8c95"}}>{esApartado ? "TOTAL DE LA VENTA" : "TOTAL A COBRAR"}</div>
@@ -2251,15 +2269,20 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
   const workers = (dynProfiles||[]).filter(p=>p.role==="store");
   const comData = workers.map(w=>{
     const ws = comSalesAll.filter(s=>(s.registeredBy===w.id||s.storeId===w.id) && (s.date||"").slice(0,7)===viewMonth);
-    const vendido = ws.reduce((s,v)=>s+(v.total||0),0);
-    const pct = w.commissionPct ?? COMMISSION_DEFAULT;
-    return { w, ventas:ws, vendido, pct, comision: vendido*pct/100 };
+    const pct = w.commissionPct ?? COMMISSION_DEFAULT;       // % venta normal
+    const jPct = w.jornadaPct ?? JORNADA_DEFAULT;            // % venta en jornada
+    const vendNormal = ws.filter(s=>!s.jornada).reduce((s,v)=>s+(v.total||0),0);
+    const vendJornada = ws.filter(s=>s.jornada).reduce((s,v)=>s+(v.total||0),0);
+    const vendido = vendNormal + vendJornada;
+    const comision = vendNormal*pct/100 + vendJornada*jPct/100;
+    return { w, ventas:ws, vendido, vendNormal, vendJornada, pct, jPct, comision };
   });
   const comTotal = comData.reduce((s,c)=>s+c.comision,0);
-  const setComPct = async (wid, val) => {
+  // Guarda el % de comisión (campo "commissionPct" normal o "jornadaPct" de jornada)
+  const setComPct = async (wid, val, field="commissionPct") => {
     if (!saveDynProfiles) return;
     const pct = Math.max(0, Math.min(100, Number(val)||0));
-    try { await saveDynProfiles(dynProfiles.map(p=>p.id===wid?{...p,commissionPct:pct}:p)); }
+    try { await saveDynProfiles(dynProfiles.map(p=>p.id===wid?{...p,[field]:pct}:p)); }
     catch (e) { console.error("Error guardando comisión:", e); toast("No se pudo guardar el %. Revisa tu conexión.", "error"); }
   };
 
@@ -2572,24 +2595,34 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
             <div style={{fontSize:14,fontWeight:800,color:"#e2e8f4"}}>🧑‍💼 Comisiones — {viewMonth}</div>
             <div style={{fontSize:12,fontFamily:"'JetBrains Mono',monospace",color:"#e0a63a"}}>Total: <b>{fmtUSD(comTotal)}</b></div>
           </div>
-          <div style={{fontSize:11,color:"#6b8c95",marginBottom:14}}>% por venta editable por trabajador (normal 3%, jornada 7%). {editCom ? "Toca el % para cambiarlo." : "Solo lectura."} Los trabajadores no ven esto.</div>
+          <div style={{fontSize:11,color:"#6b8c95",marginBottom:14}}>% por venta editable por trabajador (normal {COMMISSION_DEFAULT}%, jornada {JORNADA_DEFAULT}%). {editCom ? "Toca el % para cambiarlo." : "Solo lectura."} Los trabajadores no ven esto.</div>
           <div style={{display:"flex",flexDirection:"column",gap:9}}>
-            {comData.map(({w,ventas,vendido,pct,comision})=>(
+            {comData.map(({w,ventas,vendido,vendNormal,vendJornada,pct,jPct,comision})=>(
               <div key={w.id} style={{background:"#071418",border:"1px solid #12303a",borderRadius:12,padding:isMobile?"11px":"13px"}}>
                 <div style={{display:"flex",flexWrap:"wrap",gap:10,justifyContent:"space-between",alignItems:"center"}}>
                   <div style={{minWidth:0}}>
                     <div style={{fontSize:14,fontWeight:700,color:"#e2e8f4"}}>🏪 {w.storeName||w.name||"Trabajador"}{w.address?` · ${w.address}`:""}</div>
                     <div style={{fontSize:11,color:"#6b8c95",marginTop:2}}>Vendió {fmtUSD(vendido)} · {ventas.length} {ventas.length===1?"venta":"ventas"} este mes</div>
+                    {vendJornada>0 && <div style={{fontSize:10.5,color:"#e8c96a",marginTop:2}}>🚶 En jornada: {fmtUSD(vendJornada)} · normal: {fmtUSD(vendNormal)}</div>}
                   </div>
                   <div style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap"}}>
-                    {/* % editable */}
+                    {/* % editable (normal) */}
                     <div style={{textAlign:"center"}}>
-                      <div style={{fontSize:9,color:"#6b8c95",textTransform:"uppercase",letterSpacing:".05em",marginBottom:3}}>% comisión</div>
+                      <div style={{fontSize:9,color:"#6b8c95",textTransform:"uppercase",letterSpacing:".05em",marginBottom:3}}>% normal</div>
                       {editCom
                         ? <input type="number" min="0" max="100" step="0.5" defaultValue={pct}
-                            onBlur={e=>{ const v=Number(e.target.value); if(v!==pct) setComPct(w.id, v); }}
-                            style={{width:64,background:"#050f12",border:"1px solid #1a5060",borderRadius:8,padding:"6px",color:"#2dcfe8",fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,textAlign:"center"}}/>
+                            onBlur={e=>{ const v=Number(e.target.value); if(v!==pct) setComPct(w.id, v, "commissionPct"); }}
+                            style={{width:58,background:"#050f12",border:"1px solid #1a5060",borderRadius:8,padding:"6px",color:"#2dcfe8",fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,textAlign:"center"}}/>
                         : <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,color:"#2dcfe8"}}>{pct}%</div>}
+                    </div>
+                    {/* % editable (jornada) */}
+                    <div style={{textAlign:"center"}}>
+                      <div style={{fontSize:9,color:"#b89440",textTransform:"uppercase",letterSpacing:".05em",marginBottom:3}}>% jornada</div>
+                      {editCom
+                        ? <input type="number" min="0" max="100" step="0.5" defaultValue={jPct}
+                            onBlur={e=>{ const v=Number(e.target.value); if(v!==jPct) setComPct(w.id, v, "jornadaPct"); }}
+                            style={{width:58,background:"#140f05",border:"1px solid #b8860b",borderRadius:8,padding:"6px",color:"#e8c96a",fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,textAlign:"center"}}/>
+                        : <div style={{fontFamily:"'JetBrains Mono',monospace",fontSize:16,fontWeight:700,color:"#e8c96a"}}>{jPct}%</div>}
                     </div>
                     {/* Comisión acumulada */}
                     <div style={{textAlign:"right"}}>
@@ -2610,8 +2643,8 @@ function FinanzasTab({ sales, allSales, orders=[], expenses, investments, invent
                       ? <div style={{fontSize:12,color:"#6b8c95",padding:"6px 0"}}>Sin ventas este mes.</div>
                       : ventas.slice().sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(s=>(
                           <div key={s.id} style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:12,padding:"6px 8px",background:"#040d10",borderRadius:7}}>
-                            <span style={{color:"#9abac8",minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.date} · {s.productName||s.note||"Venta"}</span>
-                            <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#2dcfe8",whiteSpace:"nowrap"}}>{fmtUSD(s.total)} <span style={{color:"#34d399"}}>→ {fmtUSD((s.total||0)*pct/100)}</span></span>
+                            <span style={{color:"#9abac8",minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.date} · {s.productName||s.note||"Venta"}{s.jornada&&<span style={{color:"#e8c96a"}}> 🚶</span>}</span>
+                            <span style={{fontFamily:"'JetBrains Mono',monospace",color:"#2dcfe8",whiteSpace:"nowrap"}}>{fmtUSD(s.total)} <span style={{color:"#34d399"}}>→ {fmtUSD((s.total||0)*(s.jornada?jPct:pct)/100)}</span><span style={{color:s.jornada?"#e8c96a":"#6b8c95",fontSize:9}}> {s.jornada?jPct:pct}%</span></span>
                           </div>
                         ))
                     }
@@ -4913,6 +4946,7 @@ function ApartadosTab({ orders, saveOrders, rate, profile, isMobile, inventory=[
         cost: costo, price: total, qty: 1, total, profit: total - costo,
         totalBs: methodCur(lastM)==="Bs" ? total*rate : null, serials: o.serials || [],
         frameType:null, crystalType:null, lab:null, labCost:0, rx:null,
+        jornada: !!o.jornada,
         fromOrderId: o.id, createdAt: new Date().toISOString(),
       }]);
     }

@@ -387,7 +387,8 @@ export const isAccountant = p => p?.role === "contador";
 export const isManager    = p => p?.role === "gerente";
 // Gestión (contaduría o gerencia): mismo acceso amplio, pero sin el reparto 55/45.
 export const isGestion    = p => isAccountant(p) || isManager(p);
-export const COMMISSION_DEFAULT = 3; // % por venta por defecto (editable por trabajador)
+export const COMMISSION_DEFAULT = 3; // % por venta normal (editable por trabajador)
+export const JORNADA_DEFAULT = 7;    // % por venta en jornada (editable por trabajador)
 // Ve toda la asesoría financiera (gastos, distribuidores, comisiones, márgenes).
 export const canSeeFinance   = p => isSocio(p) || isGestion(p);
 // Edita la configuración financiera (gastos fijos, comisiones). Dueño, contadora y gerente SÍ; René NO.

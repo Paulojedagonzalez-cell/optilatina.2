@@ -175,6 +175,7 @@ export async function dbSaveSales(newSales) {
     productId: s.productId, productName: s.productName,
     cat: s.cat, cost: s.cost, price: s.price, qty: s.qty,
     total: s.total, profit: s.profit, totalBs: s.totalBs ?? null,
+    jornada: s.jornada ?? false,   // venta hecha en jornada (comisión mayor)
     serials: s.serials ?? [],
     frameType: s.frameType ?? null, crystalType: s.crystalType ?? null,
     lab: s.lab ?? null, labCost: s.labCost ?? 0, rx: s.rx ?? null,
